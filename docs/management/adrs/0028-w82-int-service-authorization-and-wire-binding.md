@@ -1,6 +1,6 @@
 # ADR-0028：W82-INT 三新服务权限映射、线端命令签名、子预算绑定与实时挂载架构决策
 
-- **状态**：**PROPOSED**（DESIGN 草案 — 尚未获人类维护者批准；在维护者签认前，daemon 侧对 GAP-1/GAP-2B/GAP-3 与三新服务挂载保持 fail-closed，严禁跳过本 ADR 绕过安全边界）
+- **状态**：**`ACCEPTED`**（**2026-11-30 人类维护者正式签认推荐组合 `1A / 2A / 3A / 4`**——维护者在获呈 §6 签认矩阵与 `W82-R5-PROTO-SCHEMA` 车道全绿验收门回执后批复「按你建议的来」，对应矩阵推荐全项；自此 `W82-R5` 获准按本 ADR 实施 `GAP-1 / GAP-2 Part B / GAP-3` 与全 8 通道 `SystemControlDaemon` 实时挂载。实施落地前 daemon 侧仍保持 fail-closed；`ACCEPTED -> VERIFIED` 晋升保留 `W82-R5` Stage 3（`W82-R5-INT-E2E`）全通道实时 E2E 证据与独立评审；2026-11-21 `W82-R3` 立项 `PROPOSED`）
 - **日期**：2026-11-21
 - **Owner**：W82-INT 集成工作族（`nlos-system-control` / `nlos-capability` / `nlos-driver-llm-http` / `nlos-wasm-sandbox` / `nlos-schema` / Python & TypeScript SDK）
 - **基线快照**：`9414000f9b19179ca0922d95bbf81e21eff137ab`（Wave `W82-R3` 第一波次独立架构决策车道 `W82-R3-GAP-ADR`）
