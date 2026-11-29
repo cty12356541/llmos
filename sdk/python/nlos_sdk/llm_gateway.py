@@ -107,11 +107,35 @@ class QueryBudgetResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ChildBudgetSelectors:
+    """Optional ADR-0028 3A child lookup selectors.
+
+    Each field is empty or exactly 16 bytes. The selectors only name a child
+    the daemon must already have registered; they grant nothing by themselves.
+    """
+
+    child_process_id: bytes = b""
+    child_session_id: bytes = b""
+    child_principal_id: bytes = b""
+
+
+@dataclass(frozen=True, slots=True)
+class ChildBudgetReceipt:
+    """Auditable child-account binding returned by ``attenuate_budget``."""
+
+    child_account_id: bytes
+    child_binding_digest: bytes
+
+
+@dataclass(frozen=True, slots=True)
 class AttenuateBudgetRequest:
     """Typed request parameters for ``LlmGateway.attenuate_budget``."""
 
     child_limit: LlmUsage
     valid_until_ms: int = 0
+    child_process_id: bytes = b""
+    child_session_id: bytes = b""
+    child_principal_id: bytes = b""
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +144,8 @@ class AttenuateBudgetResult:
 
     granted_limit: LlmUsage
     valid_until_ms: int
+    child_account_id: bytes = b""
+    child_binding_digest: bytes = b""
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +228,81 @@ def _decode_usage(raw: _llm_pb.LlmUsageWire | None) -> LlmUsage:
         completion_tokens=int(raw.completion_tokens),
         total_tokens=int(raw.total_tokens),
         cost_microcredits=int(raw.cost_microcredits),
+    )
+
+
+def _optional_selector_id(field_name: str, value: bytes | None) -> bytes:
+    if value is None or value == b"":
+        return b""
+    raw = require_bytes_len(field_name, value, _ID_BYTES)
+    if not any(raw):
+        raise CommonSemanticsError(
+            "INVALID_ID",
+            f"{field_name} must not be all zeros",
+        )
+    return raw
+
+
+def normalize_child_budget_selectors(
+    *,
+    child_process_id: bytes | None = None,
+    child_session_id: bytes | None = None,
+    child_principal_id: bytes | None = None,
+) -> ChildBudgetSelectors:
+    """Normalize optional 16-byte ``attenuate_budget`` child selectors.
+
+    Omitted selectors stay empty on the wire. A present selector must be 16
+    non-zero bytes. ADR-0028 3A gives these fields no authorization weight.
+    """
+
+    return ChildBudgetSelectors(
+        child_process_id=_optional_selector_id("child_process_id", child_process_id),
+        child_session_id=_optional_selector_id("child_session_id", child_session_id),
+        child_principal_id=_optional_selector_id(
+            "child_principal_id", child_principal_id
+        ),
+    )
+
+
+def child_budget_receipt(result: AttenuateBudgetResult) -> ChildBudgetReceipt:
+    """Return the child account id and binding digest from an attenuate result.
+
+    Empty fields are preserved so a daemon that has not yet projected the
+    ADR-0028 receipt can still be parsed. A non-empty field with the wrong
+    length fails closed.
+    """
+
+    account = bytes(result.child_account_id)
+    digest = bytes(result.child_binding_digest)
+    if account and len(account) != _ID_BYTES:
+        raise IpcError(
+            "COMPATIBILITY",
+            "AttenuateBudgetResult child_account_id must be empty or 16 bytes",
+        )
+    if digest and len(digest) != 32:
+        raise IpcError(
+            "COMPATIBILITY",
+            "AttenuateBudgetResult child_binding_digest must be empty or 32 bytes",
+        )
+    return ChildBudgetReceipt(
+        child_account_id=account,
+        child_binding_digest=digest,
+    )
+
+
+def _attenuate_request_message(
+    schema: Any,
+    child_limit: LlmUsage,
+    valid_until_ms: int,
+    selectors: ChildBudgetSelectors,
+) -> _llm_pb.AttenuateBudgetRequest:
+    return _llm_pb.AttenuateBudgetRequest(
+        schema=schema,
+        child_limit=_encode_usage(child_limit),
+        valid_until_ms=valid_until_ms,
+        child_process_id=selectors.child_process_id,
+        child_session_id=selectors.child_session_id,
+        child_principal_id=selectors.child_principal_id,
     )
 
 
@@ -339,23 +440,38 @@ class LlmGatewayClient(SabiServiceClientBase):
         child_limit: LlmUsage,
         *,
         valid_until_ms: int = 0,
+        child_process_id: bytes | None = None,
+        child_session_id: bytes | None = None,
+        child_principal_id: bytes | None = None,
         idempotency_key: bytes | None = None,
         deadline_monotonic_ns: int | None = None,
         correlation_id: bytes | None = None,
+        proposal_or_input_digest_sha256: bytes = b"",
         retry_of: Exception | None = None,
     ) -> AttenuateBudgetResult:
-        """Attenuate caller budget for a child delegation scope."""
+        """Attenuate caller budget for a registered child session.
+
+        ``child_process_id`` / ``child_session_id`` / ``child_principal_id`` are
+        optional ADR-0028 3A lookup selectors. ``proposal_or_input_digest_sha256``
+        stays empty unless the caller already shares the host sidecar preimage:
+        the gateway accepts an empty digest, and the daemon-derived
+        ``stable_identity`` is not known to the client.
+        """
 
         resolved_key = _validate_explicit_idempotency_key(idempotency_key)
-        encoded_limit = _encode_usage(child_limit)
         resolved_valid_until = require_uint(
             "valid_until_ms", valid_until_ms, minimum=0
         )
-
-        msg = _llm_pb.AttenuateBudgetRequest(
-            schema=self._new_schema_identity(),
-            child_limit=encoded_limit,
-            valid_until_ms=resolved_valid_until,
+        selectors = normalize_child_budget_selectors(
+            child_process_id=child_process_id,
+            child_session_id=child_session_id,
+            child_principal_id=child_principal_id,
+        )
+        msg = _attenuate_request_message(
+            self._new_schema_identity(),
+            child_limit,
+            resolved_valid_until,
+            selectors,
         )
         payload, _ = await self._call(
             ATTENUATE_BUDGET_METHOD,
@@ -366,17 +482,22 @@ class LlmGatewayClient(SabiServiceClientBase):
             deadline_monotonic_ns=deadline_monotonic_ns,
             require_deadline=True,
             correlation_id=correlation_id,
+            proposal_or_input_digest_sha256=proposal_or_input_digest_sha256,
             retry_of=retry_of,
         )
         res = self._parse_result(
             _llm_pb.AttenuateBudgetResult, payload, ATTENUATE_BUDGET_METHOD
         )
-        return AttenuateBudgetResult(
+        result = AttenuateBudgetResult(
             granted_limit=_decode_usage(
                 res.granted_limit if res.HasField("granted_limit") else None
             ),
             valid_until_ms=int(res.valid_until_ms),
+            child_account_id=bytes(res.child_account_id),
+            child_binding_digest=bytes(res.child_binding_digest),
         )
+        child_budget_receipt(result)
+        return result
 
     async def record_external_usage(
         self,
@@ -432,6 +553,8 @@ __all__ = [
     "ATTENUATE_BUDGET_METHOD",
     "AttenuateBudgetRequest",
     "AttenuateBudgetResult",
+    "ChildBudgetReceipt",
+    "ChildBudgetSelectors",
     "DEFAULT_PROCESS_GENERATION",
     "LLM_CHAT_METHOD",
     "LLM_GATEWAY_MAJOR",
@@ -451,4 +574,6 @@ __all__ = [
     "RECORD_EXTERNAL_USAGE_METHOD",
     "RecordExternalUsageRequest",
     "RecordExternalUsageResult",
+    "child_budget_receipt",
+    "normalize_child_budget_selectors",
 ]

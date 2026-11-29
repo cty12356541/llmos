@@ -68,7 +68,10 @@ use nlos_system_control::daemon::{
 
 #[cfg(feature = "daemon")]
 const USAGE: &str = "usage: system-control-daemon --root <DIR> \
-[--auth-socket <PATH>] [--plain-socket <PATH>] [--identity-key-file <PATH>] [--operator-key-file <PATH>]";
+[--auth-socket <PATH>] [--plain-socket <PATH>] [--identity-key-file <PATH>] [--operator-key-file <PATH>] \
+[--enable-llm-gateway] [--llm-keypool-config <PATH>] \
+[--wasm-sandbox-host <PATH>] [--tool-registry-manifest <PATH>] \
+[--workspace-root <PATH>] [--workspace-id <HEX32>] [--workspace-namespace <HEX32>] [--workspace-revision <N>]";
 
 #[cfg(feature = "daemon")]
 enum ParseFailure {
@@ -82,6 +85,7 @@ struct ParsedArguments {
 }
 
 #[cfg(feature = "daemon")]
+#[allow(clippy::too_many_lines)]
 fn parsed_arguments() -> Result<ParsedArguments, ParseFailure> {
     let mut arguments = std::env::args().skip(1);
     let mut root: Option<PathBuf> = None;
@@ -89,6 +93,14 @@ fn parsed_arguments() -> Result<ParsedArguments, ParseFailure> {
     let mut plain_socket: Option<PathBuf> = None;
     let mut identity_key_file: Option<PathBuf> = None;
     let mut operator_key_file: Option<PathBuf> = None;
+    let mut enable_llm_gateway = false;
+    let mut llm_keypool_config: Option<PathBuf> = None;
+    let mut wasm_sandbox_host: Option<PathBuf> = None;
+    let mut tool_registry_manifest: Option<PathBuf> = None;
+    let mut workspace_root: Option<PathBuf> = None;
+    let mut workspace_id: Option<String> = None;
+    let mut workspace_namespace: Option<String> = None;
+    let mut workspace_revision: Option<String> = None;
     while let Some(flag) = arguments.next() {
         let mut value = || {
             arguments
@@ -102,26 +114,115 @@ fn parsed_arguments() -> Result<ParsedArguments, ParseFailure> {
             "--plain-socket" => plain_socket = Some(PathBuf::from(value()?)),
             "--identity-key-file" => identity_key_file = Some(PathBuf::from(value()?)),
             "--operator-key-file" => operator_key_file = Some(PathBuf::from(value()?)),
+            "--enable-llm-gateway" => enable_llm_gateway = true,
+            "--llm-keypool-config" => llm_keypool_config = Some(PathBuf::from(value()?)),
+            "--wasm-sandbox-host" => wasm_sandbox_host = Some(PathBuf::from(value()?)),
+            "--tool-registry-manifest" => tool_registry_manifest = Some(PathBuf::from(value()?)),
+            "--workspace-root" => workspace_root = Some(PathBuf::from(value()?)),
+            "--workspace-id" => workspace_id = Some(value()?),
+            "--workspace-namespace" => workspace_namespace = Some(value()?),
+            "--workspace-revision" => workspace_revision = Some(value()?),
             _ => return Err(ParseFailure::Error("unknown flag")),
         }
     }
     let Some(root) = root else {
         return Err(ParseFailure::Error("--root is required"));
     };
-    Ok(ParsedArguments {
-        options: DaemonOptions {
+    if llm_keypool_config.is_some() && !enable_llm_gateway {
+        return Err(ParseFailure::Error(
+            "--llm-keypool-config requires --enable-llm-gateway",
+        ));
+    }
+    if wasm_sandbox_host.is_some() != tool_registry_manifest.is_some() {
+        return Err(ParseFailure::Error(
+            "tool sandbox requires both --wasm-sandbox-host and --tool-registry-manifest",
+        ));
+    }
+    let workspace_flags = [
+        workspace_root.is_some(),
+        workspace_id.is_some(),
+        workspace_namespace.is_some(),
+        workspace_revision.is_some(),
+    ];
+    if workspace_flags.iter().any(|present| *present)
+        && !workspace_flags.iter().all(|present| *present)
+    {
+        return Err(ParseFailure::Error(
+            "workspace mount requires --workspace-root, --workspace-id, --workspace-namespace, and --workspace-revision",
+        ));
+    }
+    let mut options = DaemonOptions::new(root);
+    if let Some(path) = auth_socket {
+        options = options.with_auth_socket(path);
+    }
+    if let Some(path) = plain_socket {
+        options = options.with_plain_socket(path);
+    }
+    if let Some(path) = identity_key_file {
+        options = options.with_identity_key_file(path);
+    }
+    if let Some(path) = operator_key_file {
+        options = options.with_operator_key_file(path);
+    }
+    if enable_llm_gateway {
+        options = options.with_llm_gateway_discover(llm_keypool_config);
+    }
+    if let Some(path) = wasm_sandbox_host {
+        options = options.with_wasm_sandbox_host(path);
+    }
+    if let Some(path) = tool_registry_manifest {
+        options = options.with_tool_registry_manifest(path);
+    }
+    if let (Some(root), Some(id), Some(namespace), Some(revision)) = (
+        workspace_root,
+        workspace_id,
+        workspace_namespace,
+        workspace_revision,
+    ) {
+        let revision = revision
+            .parse::<u64>()
+            .ok()
+            .and_then(std::num::NonZeroU64::new)
+            .ok_or(ParseFailure::Error(
+                "--workspace-revision must be a positive integer",
+            ))?;
+        options = options.with_workspace(nlos_system_control::daemon::WorkspaceMount {
             root,
-            auth_socket,
-            plain_socket,
-            identity_key_file,
-            operator_key_file,
-            operator_purpose_digest: None,
-            worker_config: nlos_commit_coordinator::RecoveryWorkerConfig::default(),
-            driver_config:
-                nlos_system_control::materialization_driver::MaterializationDriverConfig::default(),
-            connection_idle_timeout: nlos_system_control::daemon::DAEMON_CONNECTION_IDLE_TIMEOUT,
-        },
-    })
+            workspace: nlos_types::WorkspaceId::from_bytes(decode_hex16(&id)?),
+            namespace: nlos_types::NamespaceId::from_bytes(decode_hex16(&namespace)?),
+            revision: nlos_types::Generation::new(revision),
+        });
+    }
+    Ok(ParsedArguments { options })
+}
+
+#[cfg(feature = "daemon")]
+fn decode_hex16(text: &str) -> Result<[u8; 16], ParseFailure> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 32 {
+        return Err(ParseFailure::Error(
+            "workspace id and namespace must be 32 hex characters",
+        ));
+    }
+    let mut decoded = [0_u8; 16];
+    for (index, byte) in decoded.iter_mut().enumerate() {
+        let high = hex_nibble(bytes[index * 2])?;
+        let low = hex_nibble(bytes[index * 2 + 1])?;
+        *byte = (high << 4) | low;
+    }
+    Ok(decoded)
+}
+
+#[cfg(feature = "daemon")]
+fn hex_nibble(byte: u8) -> Result<u8, ParseFailure> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Ok(byte - b'A' + 10),
+        _ => Err(ParseFailure::Error(
+            "workspace id and namespace must be 32 hex characters",
+        )),
+    }
 }
 
 /// Waits for SIGINT/SIGTERM on Unix, falling back to Ctrl-C only when a

@@ -39,6 +39,9 @@ daemon = [
     "dep:nlos-channel",
     "dep:nlos-semantic",
     "dep:nlos-capability",
+    "dep:nlos-driver-llm-http",
+    "dep:nlos-wasm-sandbox",
+    "dep:cap-std",
     "dep:ed25519-dalek",
 ]
 process = ["dep:nlos-process"]
@@ -82,6 +85,9 @@ nlos-artifact = { path = "../nlos-artifact", optional = true }
 nlos-channel = { path = "../nlos-channel", optional = true }
 nlos-semantic = { path = "../nlos-semantic", optional = true }
 nlos-capability = { path = "../nlos-capability", optional = true }
+nlos-driver-llm-http = { path = "../nlos-driver-llm-http", optional = true }
+nlos-wasm-sandbox = { path = "../nlos-wasm-sandbox", optional = true }
+cap-std = { workspace = true, optional = true }
 nlos-search = { path = "../nlos-search", optional = true }
 nlos-notify = { path = "../nlos-notify", optional = true }
 nlos-wait = { path = "../nlos-wait", optional = true }

@@ -25,6 +25,7 @@ import {
   SabiServiceError,
   connectAuthenticatedServiceClient,
   connectServiceClient,
+  copyBytes,
   type CallOptions,
   type RpcTarget,
   type SabiClientOptions,
@@ -82,7 +83,18 @@ export interface LlmUsageInput {
   readonly costMicrocredits: bigint;
 }
 
-export interface AttenuateBudgetParams {
+export interface ChildBudgetSelectors {
+  readonly childProcessId?: Uint8Array;
+  readonly childSessionId?: Uint8Array;
+  readonly childPrincipalId?: Uint8Array;
+}
+
+export interface ChildBudgetReceipt {
+  readonly childAccountId: Uint8Array;
+  readonly childBindingDigest: Uint8Array;
+}
+
+export interface AttenuateBudgetParams extends ChildBudgetSelectors {
   readonly childLimit: LlmUsageInput;
   readonly validUntilMs: bigint;
 }
@@ -269,10 +281,16 @@ export class LlmGatewayClient {
         "validUntilMs must be non-negative",
       );
     }
+    // ADR-0028 3A: leave proposalOrInputDigestSha256 empty unless the caller
+    // already has the host sidecar preimage. The gateway tolerates empty.
+    const selectors = normalizeChildBudgetSelectors(params);
     const requestMessage = create(AttenuateBudgetRequestSchema, {
       schema: this.#client.schemaIdentity(),
       childLimit: toUsageWire(params.childLimit),
       validUntilMs: params.validUntilMs,
+      childProcessId: selectors.childProcessId,
+      childSessionId: selectors.childSessionId,
+      childPrincipalId: selectors.childPrincipalId,
     });
     const { result } = await this.#client.call({
       method: ATTENUATE_BUDGET_METHOD,
@@ -289,6 +307,7 @@ export class LlmGatewayClient {
         "AttenuateBudgetResult is missing grantedLimit",
       );
     }
+    childBudgetReceipt(result);
     return result;
   }
 
@@ -322,6 +341,62 @@ export class LlmGatewayClient {
     });
     return result;
   }
+}
+
+export function normalizeChildBudgetSelectors(
+  selectors: ChildBudgetSelectors = {},
+): {
+  childProcessId: Uint8Array;
+  childSessionId: Uint8Array;
+  childPrincipalId: Uint8Array;
+} {
+  return {
+    childProcessId: optionalSelectorId("childProcessId", selectors.childProcessId),
+    childSessionId: optionalSelectorId("childSessionId", selectors.childSessionId),
+    childPrincipalId: optionalSelectorId(
+      "childPrincipalId",
+      selectors.childPrincipalId,
+    ),
+  };
+}
+
+export function childBudgetReceipt(
+  result: AttenuateBudgetResult,
+): ChildBudgetReceipt {
+  const childAccountId = result.childAccountId ?? new Uint8Array();
+  const childBindingDigest = result.childBindingDigest ?? new Uint8Array();
+  if (childAccountId.byteLength !== 0 && childAccountId.byteLength !== 16) {
+    throw new IpcError(
+      "COMPATIBILITY",
+      "AttenuateBudgetResult childAccountId must be empty or 16 bytes",
+    );
+  }
+  if (childBindingDigest.byteLength !== 0 && childBindingDigest.byteLength !== 32) {
+    throw new IpcError(
+      "COMPATIBILITY",
+      "AttenuateBudgetResult childBindingDigest must be empty or 32 bytes",
+    );
+  }
+  return {
+    childAccountId: copyBytes(childAccountId),
+    childBindingDigest: copyBytes(childBindingDigest),
+  };
+}
+
+function optionalSelectorId(
+  field: string,
+  value: Uint8Array | undefined,
+): Uint8Array {
+  if (value === undefined || value.byteLength === 0) {
+    return new Uint8Array();
+  }
+  if (value.byteLength !== 16 || !value.some((byte) => byte !== 0)) {
+    throw new IpcError(
+      "INVALID_CONFIG",
+      `${field} must be exactly 16 non-zero bytes`,
+    );
+  }
+  return copyBytes(value);
 }
 
 function requireNonEmptyToken(field: string, value: string): void {

@@ -1542,6 +1542,7 @@ dependencies = [
 name = "nlos-system-control"
 version = "0.1.0"
 dependencies = [
+ "cap-std",
  "ed25519-dalek",
  "nlos-application",
  "nlos-artifact",
@@ -1549,6 +1550,7 @@ dependencies = [
  "nlos-channel",
  "nlos-clock",
  "nlos-commit-coordinator",
+ "nlos-driver-llm-http",
  "nlos-identity",
  "nlos-ipc",
  "nlos-notify",
@@ -1569,6 +1571,7 @@ dependencies = [
  "nlos-types",
  "nlos-wait",
  "nlos-wait-control",
+ "nlos-wasm-sandbox",
  "rusqlite",
  "sha2 0.11.1",
  "tokio",

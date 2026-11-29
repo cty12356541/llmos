@@ -184,6 +184,19 @@ pub mod auth;
 #[cfg(feature = "daemon")]
 pub mod daemon;
 
+/// ADR-0028 signed BlobReference daemon adapter.
+#[cfg(feature = "daemon")]
+pub mod blob_control;
+/// ADR-0028 LlmGateway daemon adapter.
+#[cfg(feature = "daemon")]
+pub mod llm_gateway_control;
+/// ADR-0028 service authorization and session capability slots.
+#[cfg(feature = "daemon")]
+pub mod service_auth;
+/// ADR-0028 ToolSandbox daemon adapter. The wasm library itself is unchanged.
+#[cfg(feature = "daemon")]
+pub mod tool_sandbox_control;
+
 /// Materialization drive worker for the resident daemon (`daemon`
 /// feature): powers the W31-F two-tier scheduler over the plan authority
 /// the daemon owns — periodic scheduler passes (select → gate drive) per

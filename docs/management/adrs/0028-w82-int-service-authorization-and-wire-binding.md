@@ -1,12 +1,12 @@
 # ADR-0028：W82-INT 三新服务权限映射、线端命令签名、子预算绑定与实时挂载架构决策
 
-- **状态**：**`ACCEPTED`**（**2026-11-30 人类维护者正式签认推荐组合 `1A / 2A / 3A / 4`**——维护者在获呈 §6 签认矩阵与 `W82-R5-PROTO-SCHEMA` 车道全绿验收门回执后批复「按你建议的来」，对应矩阵推荐全项；自此 `W82-R5` 获准按本 ADR 实施 `GAP-1 / GAP-2 Part B / GAP-3` 与全 8 通道 `SystemControlDaemon` 实时挂载。实施落地前 daemon 侧仍保持 fail-closed；`ACCEPTED -> VERIFIED` 晋升保留 `W82-R5` Stage 3（`W82-R5-INT-E2E`）全通道实时 E2E 证据与独立评审；2026-11-21 `W82-R3` 立项 `PROPOSED`）
+- **状态**：**`ACCEPTED`**（**2026-11-30 人类维护者正式签认推荐组合 `1A / 2A / 3A / 4`**——维护者在获呈 §6 签认矩阵与 `W82-R5-PROTO-SCHEMA` 车道全绿验收门回执后批复「按你建议的来」，对应矩阵推荐全项；自此 `W82-R5` 获准按本 ADR 实施 `GAP-1 / GAP-2 Part B / GAP-3` 与全 8 通道 `SystemControlDaemon` 实时挂载。2026-11-30 `W82-R5-INT-E2E` 已在 macOS 合流挂载并留下 [w82-r5-eight-channel-mount-20261130.md](../../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md)：目录提供 8 个服务名，已冻结通道可调用，三新服务在无会话槽与无账户时失败闭合。该证据没有成功的 `llm_chat`、blob mint/release 或 tool invoke，也没有 socket 上的命令验签，**因此本 ADR 不晋升 `VERIFIED`**；2026-11-21 `W82-R3` 立项 `PROPOSED`）
 - **日期**：2026-11-21
 - **Owner**：W82-INT 集成工作族（`nlos-system-control` / `nlos-capability` / `nlos-driver-llm-http` / `nlos-wasm-sandbox` / `nlos-schema` / Python & TypeScript SDK）
 - **基线快照**：`9414000f9b19179ca0922d95bbf81e21eff137ab`（Wave `W82-R3` 第一波次独立架构决策车道 `W82-R3-GAP-ADR`）
 - **关联 Requirement**：[06-架构设计总纲-v0.5.md](../../design/06-架构设计总纲-v0.5.md) §6 `TCB-BYPASS-001`、§7 `CAP-UNFORGE-001`、`CAP-ATTEN-001`、`CAP-REVOKE-001`、§9 `COMPAT-VER-001`、`COMPAT-VER-002`、`SABI-DISC-001`、`SABI-COMMON-001`、`SABI-RECEIPT-001`、`SABI-AUTH-001`、§28.5 `[ROAD-E-001]`；[stage-e-progress.md](../stage-e-progress.md) §E.6.1.8
 - **关联前序 ADR**：[ADR-0010](./0010-signed-capability-commands.md)、[ADR-0011](./0011-ipc-principal-auth-signature-passthrough.md)、[ADR-0014](./0014-schema-channel-freeze-v1-beta.md)、[ADR-0015](./0015-dual-layer-untrusted-execution-isolation.md)、[ADR-0022](./0022-operator-root-capability-issuance.md)、[ADR-0027](./0027-stage-e-sabi-long-term-compatibility-and-store-governance.md)
-- **关联设计与证据**：[w82-b-design-draft.md](../w82-b-design-draft.md)、[w82-b-contract-20261116.md](../../evidence/stage-e/w82-b-contract-20261116.md)、[w82-int-precheck-20261121.md](../../evidence/stage-e/w82-int-precheck-20261121.md)、[w82-b3-tool-service-20261116.md](../../evidence/stage-e/w82-b3-tool-service-20261116.md)、[del-base-coverage-audit.md](../del-base-coverage-audit.md)
+- **关联设计与证据**：[w82-b-design-draft.md](../w82-b-design-draft.md)、[w82-b-contract-20261116.md](../../evidence/stage-e/w82-b-contract-20261116.md)、[w82-int-precheck-20261121.md](../../evidence/stage-e/w82-int-precheck-20261121.md)、[w82-b3-tool-service-20261116.md](../../evidence/stage-e/w82-b3-tool-service-20261116.md)、[w82-r5-eight-channel-mount-20261130.md](../../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md)（`H4`，失败闭合，不晋升本 ADR）、[del-base-coverage-audit.md](../del-base-coverage-audit.md)
 - **复审触发器**：见第 8 节
 
 ---
@@ -298,6 +298,10 @@
    - `cargo fmt --all -- --check`、`cargo clippy`（`-D warnings`）、`cargo test -p nlos-system-control --features daemon`、`cargo test -p nlos-capability -p nlos-driver-llm-http -p nlos-wasm-sandbox -p nlos-compat-shim` 全绿；
    - `python3 -m unittest discover -s sdk/python/tests`、`python3 tests/conformance/ipc/sabi_v1_1_python.py`、`npm run sabi-v1-1:test:typescript`（含真实 8 通道守护进程实测）全绿；
    - `python3 scripts/run_road_e001_upgrade_matrix.py` 全绿；`python3 scripts/lint_claims.py` 与 `python3 tools/verify_stage_e_ledger_coverage.py --mode strict` 全绿、`0 ERROR`、`git diff --check` 零输出。
+
+### 7.3 `W82-R5` Stage 3 实跑（2026-11-30，不改本节计划门）
+
+Stage 3 在 `feat/w82-wave5-eight-channel-mount` 合流了 Stage 2A/2B，并按 [w82-r5-eight-channel-mount-20261130.md](../../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) 记录了 macOS 真实 daemon 的目录挂载与失败闭合。§7.2 里的 schema 黄金门、`ROAD-E-001`、全 crate 测试和三新服务成功路径都没有在该次运行中闭合。状态因此停在 `ACCEPTED`。
 
 ---
 

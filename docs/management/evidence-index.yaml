@@ -1371,3 +1371,13 @@
   scope: "crates/nlos-slice-k/tests/road_a003_pure_code_e2e.rs 在单机 macOS arm64 完成零模型/零 HTTP 客户端纯代码应用端到端闭环（cargo tree 零 llm/http/reqwest/hyper/tonic 匹配，双跳 .env_clear() 子进程零模型密钥/代理变量泄漏，Ed25519 验签安装 2x Executable 零 AgentRole -> Fast 无模型写 Artifact Rev 1 -> 真实 SIGKILL 崩溃注入与取消 Attempt 后无损恢复提交 Rev 2 -> 活跃任务门控卸载拦截、SIGTERM 清理与 ArtifactStore 双版本 SHA-256 保留；road_a003_pure_code_e2e 2 passed / 1 ignored，nlos-slice-k 39 targets 129 passed / 18 ignored）；仅属仓内无头构造性闭环（H4），Linux/Windows 实机与外部独立第三方团队正式交付验收（DEL-ECO/DEL-DIST，H8=0）显式保留"
   assurance: H4
   date: "2026-11-22"
+
+# ---------------------------------------------------------------------------
+# Stage E W82-R5 eight-channel mount, fail-closed
+# ---------------------------------------------------------------------------
+- id: w82-r5-eight-channel-mount-20261130
+  path: docs/evidence/stage-e/w82-r5-eight-channel-mount-20261130.md
+  title: "W82-R5：八通道目录挂载与三新服务失败闭合实证"
+  scope: "feat/w82-wave5-eight-channel-mount 在单机 macOS arm64 合流 Stage 2A/2B 后，真实 system-control-daemon 向 Python/TypeScript 提供 system_control、channel、wait_control、operation_control、service_directory、llm_gateway、tool_sandbox、blob_reference；已冻结通道 create/list/query 成功，三新服务在无会话槽、无账户、无价格表时返回 RIGHTS 或 NOT_FOUND。daemon_eight_channel_mount 2 passed，nlos-system-control lib 76 passed，nlos-driver-llm-http lib 10 passed，Py unittest 17 OK，TS adr/tsc/12 suite/live 与 Py 7/7、dogfood pytest 1 passed。不包含成功的 llm_chat、blob mint 或 tool invoke，ADR-0028 维持 ACCEPTED，H8=0"
+  assurance: H4
+  date: "2026-11-30"

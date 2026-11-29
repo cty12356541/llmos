@@ -1920,8 +1920,22 @@ async function runLocalFrameSecuritySuite(): Promise<void> {
         ok: true,
       });
 
-      // BlobReferenceClient multi-chunk SHA-256 verified read + release
-      const blob = new BlobReferenceClient(rpc, { identity });
+      // BlobReferenceClient multi-chunk SHA-256 verified read + release.
+      // ADR-0028 2A: mint/release fail closed in the client unless a signer
+      // and command scope are present. The mock does not check the proof;
+      // the client must still attach one or it never reaches the mock.
+      const blob = new BlobReferenceClient(rpc, {
+        identity,
+        commandSigner: signer,
+        commandScope: {
+          workspaceId: filled(0x51, 16),
+          namespaceId: filled(0x52, 16),
+          workspaceRevision: 7n,
+          sourceCapabilityId: filled(0x53, 16),
+          sourceCapabilityGeneration: 3n,
+          issuedAtMs: 1_799_999_999_000n,
+        },
+      });
       const chunkSize = 32n;
       const minted = await blob.mintReference(
         {
