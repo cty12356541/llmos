@@ -8,9 +8,10 @@ ONLY the 3-tuple environment contract (``LLMOS_IPC_SOCKET``,
 zero custom supervisor, zero local budget SQLite, zero user-space SSRF firewall)
 and, when ``NLOS_DOGFOOD_EXPECT_FULL=1`` / ``--full``, a 200 KiB voice-note
 round-trip across all SABI v1.1 channels with ``<= 250`` lines of core agent
-business code. The default probe only proves the mounted directory offer and
-that mint proofs reach the daemon: session capability slots, LLM accounts,
-child sessions, and the price table are not provisionable over the socket.
+business code. The default probe mounts the daemon with host provisioning:
+the operator principal receives purpose-bound session slots and an LLM root
+account, then mint/read/release and query_budget must succeed. Child sessions
+are still not invented from the wire, and the price table stays empty.
 
 Ported from the W82 local lane onto the canonical SDK surface: workers glue
 ``connect_authenticated`` + ``LocalRpcClient`` + ``SessionIdentity`` instead of
@@ -105,8 +106,8 @@ def _blob_scope(source_capability_id: bytes) -> BlobCommandScope:
     """Scope carried by mint/release proofs.
 
     ``source_capability_id`` is the worker's ``LLMOS_ROOT_CAPABILITY_SLOT``.
-    The daemon only accepts that id after a host registers it in the session
-    slot table; until then a well-formed proof fail-closes at the source check.
+    The mounted proof probe puts the host-registered blob capability id there.
+    A proof whose id is absent from the session slot table still fail-closes.
     """
 
     return BlobCommandScope(
@@ -678,6 +679,7 @@ def _mounted_service_args(root: Path, operator_key: Path) -> list[str]:
     artifact.write_bytes(b"\0asm")
     workspace = root / "workspace"
     workspace.mkdir()
+    (workspace / "probe.bin").write_bytes(b"probe")
     manifest = root / "tools.manifest"
     manifest.write_text(
         "registration 00112233445566778899aabbccddeeff "
@@ -689,6 +691,8 @@ def _mounted_service_args(root: Path, operator_key: Path) -> list[str]:
     return [
         "--operator-key-file",
         str(operator_key),
+        "--provision-service-capabilities",
+        "--provision-llm-root",
         "--enable-llm-gateway",
         "--wasm-sandbox-host",
         str(host),
@@ -705,12 +709,28 @@ def _mounted_service_args(root: Path, operator_key: Path) -> list[str]:
     ]
 
 
+def _parse_service_caps(ready: str) -> dict[str, tuple[int, int, bytes]]:
+    """Parse ``service:slot:capability_id:generation`` entries from READY."""
+
+    field = next(
+        part for part in ready.split() if part.startswith("service_caps=")
+    )
+    value = field.split("=", 1)[1]
+    if value == "none":
+        return {}
+    caps: dict[str, tuple[int, int, bytes]] = {}
+    for entry in value.split(","):
+        service, slot, capability_id, generation = entry.split(":")
+        caps[service] = (int(slot), int(generation), bytes.fromhex(capability_id))
+    return caps
+
+
 def run_mounted_command_proof_probe() -> dict[str, Any]:
     """One external worker, three-env contract, mounted daemon.
 
-    Proves directory offer of the eight channels and that mint/release proofs
-    are accepted far enough to fail closed on the session capability source
-    check. The voice-note success path stays behind ``NLOS_DOGFOOD_EXPECT_FULL``.
+    Proves directory offer of the eight channels, a signed blob mint against
+    the host-registered blob capability, and query_budget on the provisioned
+    LLM root. The voice-note success path stays behind ``NLOS_DOGFOOD_EXPECT_FULL``.
     """
 
     daemon_bin = _resolve_daemon_binary()
@@ -750,6 +770,9 @@ def run_mounted_command_proof_probe() -> dict[str, Any]:
                     stderr_out = daemon_proc.stderr.read() if daemon_proc.stderr else ""
                     raise RuntimeError(f"daemon exited early: {stderr_out}")
             assert ready.startswith("READY "), "daemon did not emit READY line"
+            caps = _parse_service_caps(ready)
+            blob_capability = caps["blob_reference"][2]
+            assert len(blob_capability) == 16
             worker = subprocess.run(
                 [
                     sys.executable,
@@ -769,7 +792,7 @@ def run_mounted_command_proof_probe() -> dict[str, Any]:
                     "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
                     "LLMOS_IPC_SOCKET": str(auth_sock),
                     "LLMOS_PRINCIPAL_KEY_PATH": str(adapter_key),
-                    "LLMOS_ROOT_CAPABILITY_SLOT": "a1" * 16,
+                    "LLMOS_ROOT_CAPABILITY_SLOT": blob_capability.hex(),
                 },
                 capture_output=True,
                 text=True,
@@ -793,7 +816,7 @@ def run_mounted_command_proof_probe() -> dict[str, Any]:
 
 
 async def run_proof_worker() -> dict[str, Any]:
-    """External process: eight-channel negotiate plus a signed blob mint."""
+    """External process: eight-channel negotiate, signed blob round trip, budget query."""
 
     _assert_strict_three_env_contract()
     session = await _session_connect_from_env()
@@ -813,22 +836,43 @@ async def run_proof_worker() -> dict[str, Any]:
         ):
             binding = await directory.negotiate(ServiceRequirement(service, schema, 1, 0))
             offered.append(binding.candidate.service)
-        blobs = session.blob_client()
-        try:
-            await blobs.mint_reference(
-                "probe.bin",
-                hashlib.sha256(b"probe").digest(),
-                5,
-                recipient_principal_id=session.principal_id,
-            )
-        except BlobReferenceError as err:
-            return {
-                "role": "proof",
-                "offered": offered,
-                "mint_code": int(err.code),
-                "mint_detail": err.detail,
-            }
-        raise RuntimeError("mint succeeded without a registered session capability")
+        blobs = BlobReferenceClient(
+            session.rpc,
+            command_signer=session.signer,
+            command_scope=session.blob_scope,
+            capability_handles=((3, 1),),
+            **ids,
+        )
+        minted = await blobs.mint_reference(
+            "probe.bin",
+            hashlib.sha256(b"probe").digest(),
+            5,
+            max_chunk_bytes=64,
+            recipient_principal_id=session.principal_id,
+        )
+        deadline = default_deadline_monotonic_ns()
+        read = await blobs.read_reference(
+            minted.reference_id, 0, 64, deadline_monotonic_ns=deadline
+        )
+        if read.chunk != b"probe":
+            raise RuntimeError("blob read did not return the minted bytes")
+        released = await blobs.release_reference(
+            minted.reference_id, deadline_monotonic_ns=deadline
+        )
+        llm = LlmGatewayClient(
+            session.rpc,
+            capability_handles=((1, 1),),
+            **ids,
+        )
+        budget = await llm.query_budget(deadline_monotonic_ns=deadline)
+        return {
+            "role": "proof",
+            "offered": offered,
+            "mint_reference_id": minted.reference_id.hex(),
+            "read_bytes": len(read.chunk),
+            "released": released.released,
+            "query_remaining_api_calls": budget.remaining.api_calls,
+        }
     finally:
         await session.close()
 
@@ -839,8 +883,6 @@ def test_qq_agent_v1_1_dual_process_dogfood_e2e() -> None:
     if os.environ.get("NLOS_DOGFOOD_EXPECT_FULL") == "1":
         _assert_full_voice_note()
         return
-    from nlos.sabi.v1 import envelope_pb2 as _env_pb
-
     report = run_mounted_command_proof_probe()
     assert report["core_agent_lines"] <= MAX_CORE_AGENT_LINES
     assert report["offered"] == [
@@ -853,9 +895,10 @@ def test_qq_agent_v1_1_dual_process_dogfood_e2e() -> None:
         "tool_sandbox",
         "blob_reference",
     ]
-    assert report["mint_code"] == _env_pb.SABI_ERROR_CODE_RIGHTS
-    assert "command proof source" in report["mint_detail"]
-    assert "MISSING_COMMAND_PROOF" not in report["mint_detail"]
+    assert len(bytes.fromhex(report["mint_reference_id"])) == 16
+    assert report["read_bytes"] == 5
+    assert report["released"] is True
+    assert report["query_remaining_api_calls"] == 10_000
 
 
 def _assert_full_voice_note() -> None:

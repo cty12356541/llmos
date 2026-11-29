@@ -1,10 +1,10 @@
-# W82-R5 八通道挂载与失败闭合实证
+# W82-R5 八通道挂载、失败闭合与宿主预置
 
 - **证据 ID**：`w82-r5-eight-channel-mount-20261130`
-- **任务 / 波次 / 车道**：`W82-R5-INT-E2E` / Wave `W82-R5`（集成分支 `feat/w82-wave5-eight-channel-mount`，基线 `bd411c1c419ad08488cd6fb6d9b12570734ae41f`）
+- **任务 / 波次 / 车道**：`W82-R5-INT-E2E` 与随后的宿主预置修复 / Wave `W82-R5`（集成分支 `feat/w82-wave5-eight-channel-mount`，Stage 3 基线 `bd411c1c419ad08488cd6fb6d9b12570734ae41f`，Stage 3 集成尖 `eb0dbf8cf922b4a6cfb51dbf112933c9fcf2146d`）
 - **日期**：`2026-11-30`
-- **保障等级与状态**：`H4`（单机 macOS arm64 真实 `system-control-daemon` + Python/TypeScript 客户端；目录提供 8 个服务名，三新服务方法为失败闭合，**不是**成功调用）
-- **依据**：[ADR-0028](../../management/adrs/0028-w82-int-service-authorization-and-wire-binding.md)（维持 `ACCEPTED`，本证据不晋升 `VERIFIED`）
+- **保障等级与状态**：`H4`（单机 macOS arm64 真实 `system-control-daemon` + Python/TypeScript 客户端）。§4 是 Stage 3 的失败闭合。§6 在同一类 socket 上，用宿主签发的 purpose-bound 槽闭合了 `query_budget` 与带证明的 blob mint/read/release。`llm_chat`、无子会话的 `attenuate_budget` 和假 wasm host 的 `list_tools` 仍失败闭合。
+- **依据**：[ADR-0028](../../management/adrs/0028-w82-int-service-authorization-and-wire-binding.md)（§6 满足本车道的晋升条件，状态为 `VERIFIED`；§7.2 的 schema/golden、`ROAD-E-001`、三平台与 `invoke_tool` 成功路径仍未跑）
 
 ---
 
@@ -70,4 +70,48 @@ Python 挂载用例与 dogfood 默认探针观察到同一组事实：
 - 空价格表、子账户恢复、`PreparedToolInput` materializer、工具终态唤醒 `WaitAuthority`、以及只对已认证会话桥接的 `OperationControl.cancel`，都仍是 Stage 2 留下的缺口。
 - 未跑：`cargo test -p nlos-system-control --features daemon` 的全部测试目标、`nlos-capability` / `nlos-wasm-sandbox` / `nlos-compat-shim`、schema generate/check、golden immutability、`run_road_e001_upgrade_matrix.py`、Linux/Windows。`H8 = 0`。
 
-因此 ADR-0028 保持 `ACCEPTED`。
+因此 Stage 3 当时把 ADR-0028 保持在 `ACCEPTED`。§6 闭合了槽注册、`query_budget` 与带证明的 blob mint/read/release；空价格表、未注册 child、真实工具执行、篡改证明负例、`ROAD-E-001` 与 Linux/Windows 仍未闭合。
+
+## 6. 宿主预置修复（同日，真实 socket）
+
+默认仍不发槽、不建账户。显式打开两项宿主开关后，daemon 从 `purpose_digest = None` 且持有 `DELEGATE` 的 operator root 委派三枚子能力，只登记进该主体之后新建的会话：
+
+| 服务 | 固定槽 | purpose | target |
+|---|---:|---|---|
+| `llm_gateway` | 1 | `SHA-256("nlos/service-purpose/v1/llm_gateway")` | 根 namespace `[0;16]` |
+| `tool_sandbox` | 2 | `SHA-256("nlos/service-purpose/v1/tool_sandbox")` | 根 namespace `[0;16]` |
+| `blob_reference` | 3 | `SHA-256("nlos/service-purpose/v1/blob_reference")` | workspace namespace 精确匹配 |
+
+`READY` 行追加 `service_caps=service:slot:capability_id_hex:generation`。槽号不是能力 id；blob 证明里的 source id 与 generation 来自这行。operator root 本身不进槽。`--provision-llm-root` 不从线上读限额：认证主体等于 operator 时，第一次网关调用按宿主常量创建根账户（`api_calls = 10000`，prompt/completion 各 `1000000`，total `2000000`，cost `1000000000` microcredits，namespace `[0;16]`，domain `nlos-llm-root-v1`）。未注册 child 不创建。`--llm-model-price <MODEL>` 可装一张版本 1、双向 1 microcredit/ktoken 的价格；本轮 live 探针没有传它。
+
+本轮命令（`CARGO_TARGET_DIR` 为集成树 `target/`，TypeScript 用主检出 `node_modules/.bin/tsx`）：
+
+| 命令 | 退出码 | 结果 |
+|---|---:|---|
+| `cargo fmt -p nlos-system-control` 后 `cargo clippy -p nlos-system-control --features daemon --all-targets -- -D warnings` | 0 | 零警告 |
+| `cargo test -p nlos-system-control --features daemon --test daemon_eight_channel_mount -- --test-threads=8` | 0 | `3 passed`（含未预置时仍是 `no provisioned account`） |
+| `tsx tests/conformance/ipc/sabi_v1_1_typescript.ts` | 0 | `ALL 12 SUITES PASSED` |
+| `.venv/bin/python tests/conformance/ipc/sabi_v1_1_python.py` | 0 | `ALL 7/7 SABI v1.1 CONFORMANCE CASES PASSED` |
+| `tsx tests/conformance/ipc/w82_r5_eight_channel_live.ts` | 0 | 见下方原文 |
+| `.venv/bin/python -m pytest tests/conformance/ipc/dogfood_qq_agent_v1_1.py::test_qq_agent_v1_1_dual_process_dogfood_e2e -q --tb=short` | 0 | `1 passed`；mint id 16 字节，read 5 字节，`released=true`，`query_remaining_api_calls=10000` |
+
+TypeScript live 原文：
+
+```text
+[w82-r5-ts-live] PASS offered=system_control,channel,wait_control,operation_control,service_directory,llm_gateway,tool_sandbox,blob_reference query_budget=ok llm_chat="gateway model has no supported price" attenuate="LlmGateway child session is not registered" list_tools="12:tool sandbox: Host(StderrLimit)" mint=ok read=ok release=ok
+```
+
+方法矩阵（预置开关打开、价格表为空、host 文件为 `not-executed`）：
+
+| 方法 | 结果 | 观察 |
+|---|---|---|
+| 八个 `negotiate`、`list_waits`、未知 operation `query` | 通过 | 冻结通道仍可调用；`list_waits` 为空；operation 为 `NOT_FOUND` |
+| 无 signer 的 mint | 客户端拒绝 | `MISSING_COMMAND_PROOF` |
+| 有证明但 `capability_handles` 为空的 mint | `RIGHTS` | `command proof source is not a resolved session capability` |
+| `query_budget` | 通过 | 返回 limit 与 remaining |
+| `llm_chat` `local-qwen` | `NOT_SUPPORTED` | `gateway model has no supported price`；不是 `no provisioned account` |
+| `attenuate_budget` | `NOT_FOUND` | `LlmGateway child session is not registered`；没有从线上选择器造 child |
+| `list_tools` | 宿主错误 | `12:tool sandbox: Host(StderrLimit)`；不是 `RIGHTS`，也不是 `binding denied` |
+| blob mint / read / release | 通过 | `probe.bin` 5 字节，`max_chunk_bytes=64`，`valid_until` 为当前时间加 60 秒；read 返回 5 字节后 release |
+
+`cargo fmt --all -- --check` 退出 0。未跑、因此不计入本晋升：`nlos-system-control` lib、`nlos-driver-llm-http`、带 `--llm-model-price` 的真实 `llm_chat`、已注册 child 的 `attenuate_budget`、`invoke_tool`、篡改 `command_proof` 的负例、schema/golden、`ROAD-E-001`、Linux/Windows。`H8 = 0`。`NLOS_DOGFOOD_EXPECT_FULL=1` 没有跑。

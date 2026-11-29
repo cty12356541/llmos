@@ -13,7 +13,7 @@
   severity: P1
   status: partial
   description: "安全与权限旁路：reference monitor、IPC 认证或 sandbox 隔离存在未验证旁路"
-  mitigation: "Capability attenuation/fence authority + kill-window 故障矩阵已有单节点证据；SystemControl IPC challenge-response 认证（ADR-0011）已在 W52（D-IPC-001）与 W82-A-VERIFY（w82-a-verify-20261116）验证跨平台 Unix socket 与 Windows Named Pipe 认证会话，且 GUI 壳以认证入口为唯一 IPC 路径（B-GUI-001，无明文捷径）；双层隔离已定案（ADR-0015）并已于 W80（E-SANDBOX-001，H4）落地 crates/nlos-wasm-sandbox 三平台双层 Process + Wasmtime 强沙箱（54/54 逃逸对抗闭合 U-9），W82-B3/B4 完成沙箱工具与签名 Blob 引用服务库及三平台原生边界测试；W82-R2 落地令牌吊销联动进程树回收（w82-int-precheck-20261121）；签名强制收敛（W24-004）。真实未闭环项为：生产 CapabilityAuthorizer 全量接线、principal-level peer attestation，以及 w82-b-contract-20261116.md §4.2（GAP-3）三新服务成功调用。ADR-0028 已于 2026-11-30 ACCEPTED；W82-R5 已把三新服务挂进 daemon 分派，但 socket 无已注册服务槽，llm_chat、blob mint 与命令验签均未实证，维持 fail-closed（w82-r5-eight-channel-mount-20261130，H4）"
+  mitigation: "Capability attenuation/fence authority + kill-window 故障矩阵已有单节点证据；SystemControl IPC challenge-response 认证（ADR-0011）已在 W52（D-IPC-001）与 W82-A-VERIFY（w82-a-verify-20261116）验证跨平台 Unix socket 与 Windows Named Pipe 认证会话，且 GUI 壳以认证入口为唯一 IPC 路径（B-GUI-001，无明文捷径）；双层隔离已定案（ADR-0015）并已于 W80（E-SANDBOX-001，H4）落地 crates/nlos-wasm-sandbox 三平台双层 Process + Wasmtime 强沙箱（54/54 逃逸对抗闭合 U-9），W82-B3/B4 完成沙箱工具与签名 Blob 引用服务库及三平台原生边界测试；W82-R2 落地令牌吊销联动进程树回收（w82-int-precheck-20261121）；签名强制收敛（W24-004）。真实未闭环项为：生产 CapabilityAuthorizer 全量接线、principal-level peer attestation，以及有价格的 llm_chat、已注册 child 的 attenuate_budget、invoke_tool 与篡改证明负例。ADR-0028 已于 2026-11-30 VERIFIED；W82-R5 §6 在真实 socket 上登记了三枚 purpose-bound 槽，query_budget 与带证明的 blob mint/read/release 成功，空价格 llm_chat 与假 wasm list_tools 仍 fail-closed（w82-r5-eight-channel-mount-20261130，H4）"
   evidence_refs:
     - docs/evidence/stage-b/b-capability-001-durable-attenuation-authority.md
     - docs/evidence/stage-b/b-capability-004-fault-matrix.md
@@ -82,7 +82,7 @@
   severity: P1
   status: partial
   description: "ABI/数据格式过早冻结：SABI/Task/Effect 语义未稳时冻结公共契约"
-  mitigation: "SABI v1.0 9/9 基线冻结前提已于 W77-W81 闭环（8c4ad8c2a + 0d1ccce5b + bd8cf7a + 85ca119 + E-ROAD-001 H7 + W81 独立终审 H7，ADR-0027 晋升 VERIFIED，epochs/v1.0 11 向量字节锁定）；随后 W82-B1（w82-b-contract-20261116，H4）在不触动 v1.0 9 通道的前提下依 SABI v1.1 纯增量合入 3 个薄通道（LlmGateway / ToolSandbox / BlobReference，REGISTRY 共 12 通道），W82-B2/B3/B4 三服务库已完成三平台验收，W82-R3-GW-FIX（w82-r3-gateway-envelope-fix-20261121，H4）关闭 GAP-2 Part A；当前 SABI v1.0 长期冻结签署仍待人类维护者显式签字；ADR-0028 已 ACCEPTED，W82-R5 只实证目录提供 8 通道与失败闭合，成功调用未闭合，故严守审慎护栏维持 partial"
+  mitigation: "SABI v1.0 9/9 基线冻结前提已于 W77-W81 闭环（8c4ad8c2a + 0d1ccce5b + bd8cf7a + 85ca119 + E-ROAD-001 H7 + W81 独立终审 H7，ADR-0027 晋升 VERIFIED，epochs/v1.0 11 向量字节锁定）；随后 W82-B1（w82-b-contract-20261116，H4）在不触动 v1.0 9 通道的前提下依 SABI v1.1 纯增量合入 3 个薄通道（LlmGateway / ToolSandbox / BlobReference，REGISTRY 共 12 通道），W82-B2/B3/B4 三服务库已完成三平台验收，W82-R3-GW-FIX（w82-r3-gateway-envelope-fix-20261121，H4）关闭 GAP-2 Part A；当前 SABI v1.0 长期冻结签署仍待人类维护者显式签字；ADR-0028 已 VERIFIED：W82-R5 §6 闭合 query_budget 与带证明的 blob mint/read/release，有价格 llm_chat、已注册 child 与 invoke_tool 未闭合，故严守审慎护栏维持 partial"
   evidence_refs:
     - docs/evidence/stage-b/b-schema-002-cross-language-generation.md
     - docs/evidence/stage-b/b-schema-015-registry-freeze-marker.md
@@ -99,7 +99,7 @@
     - docs/evidence/stage-e/w82-b3-tool-service-20261116.md
     - docs/evidence/stage-e/w82-b4-blob-service-20261116.md
     - docs/evidence/stage-e/w82-r3-gateway-envelope-fix-20261121.md
-  review_point: "SABI v1.0 9/9 基线冻结技术前提已闭环（待人类维护者显式签字）；W82-B1 已纯增量扩至 12 通道且 W82-B2/B3/B4 库级完成；ADR-0028 已 ACCEPTED。三新服务成功调用与 ROAD-E-001 回归时复审"
+  review_point: "SABI v1.0 9/9 基线冻结技术前提已闭环（待人类维护者显式签字）；W82-B1 已纯增量扩至 12 通道且 W82-B2/B3/B4 库级完成；ADR-0028 已 VERIFIED。有价格 llm_chat、已注册 child、invoke_tool 与 ROAD-E-001 回归时复审"
 
 - id: RISK-B-06
   category: runtime-ui-lockin
@@ -143,7 +143,7 @@
   severity: P1
   status: open
   description: "单人关键知识和维护依赖：关键子系统知识集中于单一实现者（全部 W27–W33 收官车道由单人控制器串行集成）"
-  mitigation: "缓解为登记态而非闭环：知识外化载体已全库化——225 份证据文件逐车道留痕（stage-b 149 + stage-c 32 + stage-d 13 + stage-e 31）、ADR-0001..0027 + ADR-0028（ACCEPTED，未 VERIFIED）、机器台账 ledger-schema v1.3（169 claims / 17 risks / 225 evidence-index + lint_claims.py 44/44 与 verify_stage_e_ledger_coverage.py 13/13 单测机械门）、DEL-BASE 审计与 DEL-RES 约束画像（含 W82-R4-IND 四路独立加固留痕与 W82-R5 失败闭合挂载）、stage-b/c/d/e 全波次编排与增量日志、未知风险清单与维护者记忆恢复手册；第二名人类维护者实际接入前维持 open"
+  mitigation: "缓解为登记态而非闭环：知识外化载体已全库化——225 份证据文件逐车道留痕（stage-b 149 + stage-c 32 + stage-d 13 + stage-e 31）、ADR-0001..0027 + ADR-0028（VERIFIED；空价格 llm_chat、已注册 child、invoke_tool、三平台与 ROAD-E-001 仍未闭合）、机器台账 ledger-schema v1.3（169 claims / 17 risks / 225 evidence-index + lint_claims.py 44/44 与 verify_stage_e_ledger_coverage.py 13/13 单测机械门）、DEL-BASE 审计与 DEL-RES 约束画像（含 W82-R4-IND 四路独立加固留痕与 W82-R5 失败闭合挂载）、stage-b/c/d/e 全波次编排与增量日志、未知风险清单与维护者记忆恢复手册；第二名人类维护者实际接入前维持 open"
   evidence_refs:
     - docs/evidence/stage-e/w82-r5-eight-channel-mount-20261130.md
   review_point: "W34-D 与 W76 维护者批复已确认单人维护登记态并推进阶段 E；第二维护者接入或每四个周期复审知识分布清单"
@@ -214,7 +214,7 @@
   severity: P1
   status: partial
   description: "在兼容性边界与演进规则未充分暴露前过早宣称 SABI v1.0 冻结，导致后续小版本被迫破坏契约（关联 RISK-B-05）"
-  mitigation: "明确区分两层：SABI v1.0 9/9 基线已通过 E1 黄金不可变门禁（epochs/v1.0 11 向量）、E3 sabi-compat-diff 破坏性变更阻断器、E6 四款解耦生态样板与 E7 ROAD-E-001 N-1->N 零重编译升级矩阵实证，其正式长期冻结仍待维护者终批；W82-B1（w82-b-contract-20261116）在不改 v1.0 9 通道的前提下依 SABI v1.1 纯增量新增 3 个通道（REGISTRY 共 12 通道，新增 epochs/v1.1 与 v1.1-blob-20261116），W82-B2/B3/B4 库级完成、W82-R3-GW-FIX（w82-r3-gateway-envelope-fix-20261121）修复 GAP-2 Part A，ADR-0028 已 ACCEPTED，W82-R5 只完成目录挂载与失败闭合，成功调用及后续 ROAD-E-001 复验仍未闭合"
+  mitigation: "明确区分两层：SABI v1.0 9/9 基线已通过 E1 黄金不可变门禁（epochs/v1.0 11 向量）、E3 sabi-compat-diff 破坏性变更阻断器、E6 四款解耦生态样板与 E7 ROAD-E-001 N-1->N 零重编译升级矩阵实证，其正式长期冻结仍待维护者终批；W82-B1（w82-b-contract-20261116）在不改 v1.0 9 通道的前提下依 SABI v1.1 纯增量新增 3 个通道（REGISTRY 共 12 通道，新增 epochs/v1.1 与 v1.1-blob-20261116），W82-B2/B3/B4 库级完成、W82-R3-GW-FIX（w82-r3-gateway-envelope-fix-20261121）修复 GAP-2 Part A，ADR-0028 已 VERIFIED，W82-R5 §6 闭合 query_budget 与带证明的 blob mint/read/release；有价格 llm_chat、invoke_tool 及后续 ROAD-E-001 复验仍未闭合"
   evidence_refs:
     - docs/evidence/stage-e/e-sabi-001-version-matrix-and-deprecation.md
     - docs/evidence/stage-e/e-sabi-002-five-lang-golden-corpus.md
@@ -253,7 +253,7 @@
   severity: P1
   status: partial
   description: "跨 OS 与 WASI 碎片化导致第三方不可信扩展逃逸沙箱（关联 U-9）"
-  mitigation: "已落地 nlos-wasm-sandbox L1 专职空环境宿主子进程（env_clear + 显式 argv + 墙钟死线硬杀）与 L2 手写 14 导入 WASI 白名单（零 socket 导入注册、词法+canonicalize 双重路径围栏、64KiB 页硬限、确定性 fuel 与 epoch 中断，Windows 11 本机 54/54 通过闭合 U-9）；W82-B3（w82-b3-tool-service-20261116，H4）与 DEL-RES 审计（b-res-profile-audit-20261121，H3，97/97）进一步验证 per-call 工具宿主、8 MiB 写/256 KiB stdout/60 KiB stderr 界、孤儿自灭与三平台 symlink/junction/openat2 拒止（仅限 Wasm 沙箱边界 GUEST_SANDBOX_ONLY，宿主原生进程不具此硬限；ADR-0028 决策 4 已把 ToolSandbox 挂进 daemon，但本轮只实证无槽 list_tools 的 RIGHTS，未跑 invoke）；Linux/macOS #[cfg(unix)] 符号链接分支与写授信树内极端 TOCTOU 窗口由三平台 CI 与后续生产硬化持续守护"
+  mitigation: "已落地 nlos-wasm-sandbox L1 专职空环境宿主子进程（env_clear + 显式 argv + 墙钟死线硬杀）与 L2 手写 14 导入 WASI 白名单（零 socket 导入注册、词法+canonicalize 双重路径围栏、64KiB 页硬限、确定性 fuel 与 epoch 中断，Windows 11 本机 54/54 通过闭合 U-9）；W82-B3（w82-b3-tool-service-20261116，H4）与 DEL-RES 审计（b-res-profile-audit-20261121，H3，97/97）进一步验证 per-call 工具宿主、8 MiB 写/256 KiB stdout/60 KiB stderr 界、孤儿自灭与三平台 symlink/junction/openat2 拒止（仅限 Wasm 沙箱边界 GUEST_SANDBOX_ONLY，宿主原生进程不具此硬限；ADR-0028 决策 4 已把 ToolSandbox 挂进 daemon；W82-R5 §6 的 list_tools 越过槽检查后停在假 host 的 StderrLimit，未跑 invoke）；Linux/macOS #[cfg(unix)] 符号链接分支与写授信树内极端 TOCTOU 窗口由三平台 CI 与后续生产硬化持续守护"
   evidence_refs:
     - docs/evidence/stage-e/e-sandbox-001-cross-platform-wasm-process-isolation.md
     - docs/evidence/stage-e/e-market-002-desktop-store-transparency-ui.md

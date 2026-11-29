@@ -38,6 +38,14 @@ pub const PURPOSE_SERVICE_BLOB_REFERENCE: [u8; 32] = [
 /// Maximum number of session-local capability slots (ADR-0028 / W82-B contract).
 pub const MAX_SERVICE_CAPABILITY_SLOTS: usize = 64;
 
+/// Host-assigned session slot for a delegated `llm_gateway` capability.
+/// Slot integers are indexes. They are never capability ids.
+pub const SERVICE_CAPABILITY_SLOT_LLM_GATEWAY: u64 = 1;
+/// Host-assigned session slot for a delegated `tool_sandbox` capability.
+pub const SERVICE_CAPABILITY_SLOT_TOOL_SANDBOX: u64 = 2;
+/// Host-assigned session slot for a delegated `blob_reference` capability.
+pub const SERVICE_CAPABILITY_SLOT_BLOB_REFERENCE: u64 = 3;
+
 /// Fixed service-purpose digest required by each service method.
 #[must_use]
 pub const fn service_purpose_digest(method: ServiceMethod) -> [u8; 32] {

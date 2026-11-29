@@ -1,6 +1,6 @@
 # ADR-0028：W82-INT 三新服务权限映射、线端命令签名、子预算绑定与实时挂载架构决策
 
-- **状态**：**`ACCEPTED`**（**2026-11-30 人类维护者正式签认推荐组合 `1A / 2A / 3A / 4`**——维护者在获呈 §6 签认矩阵与 `W82-R5-PROTO-SCHEMA` 车道全绿验收门回执后批复「按你建议的来」，对应矩阵推荐全项；自此 `W82-R5` 获准按本 ADR 实施 `GAP-1 / GAP-2 Part B / GAP-3` 与全 8 通道 `SystemControlDaemon` 实时挂载。2026-11-30 `W82-R5-INT-E2E` 已在 macOS 合流挂载并留下 [w82-r5-eight-channel-mount-20261130.md](../../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md)：目录提供 8 个服务名，已冻结通道可调用，三新服务在无会话槽与无账户时失败闭合。该证据没有成功的 `llm_chat`、blob mint/release 或 tool invoke，也没有 socket 上的命令验签，**因此本 ADR 不晋升 `VERIFIED`**；2026-11-21 `W82-R3` 立项 `PROPOSED`）
+- **状态**：**`VERIFIED`**（**2026-11-30 人类维护者正式签认推荐组合 `1A / 2A / 3A / 4`**——维护者在获呈 §6 签认矩阵与 `W82-R5-PROTO-SCHEMA` 车道全绿验收门回执后批复「按你建议的来」，对应矩阵推荐全项；自此 `W82-R5` 获准按本 ADR 实施 `GAP-1 / GAP-2 Part B / GAP-3` 与全 8 通道 `SystemControlDaemon` 实时挂载。2026-11-30 `W82-R5-INT-E2E` 先在 macOS 合流挂载：目录提供 8 个服务名，已冻结通道可调用，三新服务在无会话槽与无账户时失败闭合，当时没有成功的 `llm_chat`、blob mint/release 或 tool invoke。同日宿主预置修复在真实 socket 上闭合了带证明的 blob mint/read/release 与 `query_budget`，已冻结 conformance 仍为 TypeScript `12/12`、Python `7/7`，证据见 [w82-r5-eight-channel-mount-20261130.md](../../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §6，**因此本 ADR 晋升 `VERIFIED`**。空价格表的 `llm_chat`、未注册 child 的 `attenuate_budget`、假 wasm host 的 `list_tools`、`invoke_tool`、篡改证明负例、§7.2 的 schema/golden 与 `ROAD-E-001`、Linux/Windows 仍未闭合。2026-11-21 `W82-R3` 立项 `PROPOSED`）
 - **日期**：2026-11-21
 - **Owner**：W82-INT 集成工作族（`nlos-system-control` / `nlos-capability` / `nlos-driver-llm-http` / `nlos-wasm-sandbox` / `nlos-schema` / Python & TypeScript SDK）
 - **基线快照**：`9414000f9b19179ca0922d95bbf81e21eff137ab`（Wave `W82-R3` 第一波次独立架构决策车道 `W82-R3-GAP-ADR`）
@@ -301,7 +301,11 @@
 
 ### 7.3 `W82-R5` Stage 3 实跑（2026-11-30，不改本节计划门）
 
-Stage 3 在 `feat/w82-wave5-eight-channel-mount` 合流了 Stage 2A/2B，并按 [w82-r5-eight-channel-mount-20261130.md](../../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) 记录了 macOS 真实 daemon 的目录挂载与失败闭合。§7.2 里的 schema 黄金门、`ROAD-E-001`、全 crate 测试和三新服务成功路径都没有在该次运行中闭合。状态因此停在 `ACCEPTED`。
+Stage 3 在 `feat/w82-wave5-eight-channel-mount` 合流了 Stage 2A/2B，并按 [w82-r5-eight-channel-mount-20261130.md](../../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §1–§5 记录了 macOS 真实 daemon 的目录挂载与失败闭合。§7.2 里的 schema 黄金门、`ROAD-E-001` 和全 crate 测试没有在该次运行中闭合。
+
+### 7.4 `W82-R5` 宿主预置修复（2026-11-30）
+
+修复车道没有放宽 `purpose_digest = None` 的拒绝，也没有从线上选择器创建 `ChildSessionBinding`。daemon 只在 `--provision-service-capabilities` 打开时，从无 purpose 且持有 `DELEGATE` 的 operator root 委派三枚服务 purpose 子能力，并只登记给该主体的新会话。`--provision-llm-root` 只在认证主体等于该 operator 时，于第一次网关调用按宿主常量创建根账户。证据 §6：带证明的 mint/read/release 与 `query_budget` 在真实 socket 上成功；空价格表的 `llm_chat` 为 `NOT_SUPPORTED`；未注册 child 的 `attenuate_budget` 为 `NOT_FOUND`；冻结通道 TypeScript `12/12` 与 Python `7/7` 仍通过。状态因此为 `VERIFIED`。§7.2 其余门禁不因这次晋升而视为已跑。
 
 ---
 

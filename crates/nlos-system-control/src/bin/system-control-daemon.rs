@@ -39,6 +39,22 @@
 //!   binding the operator principal over the root namespace. Without it the
 //!   issuance step never runs and the capability face stays closed (the
 //!   fail-closed default).
+//! - `--provision-service-capabilities` — requires `--operator-key-file` and
+//!   a purpose-unbound root. Delegates one purpose-bound child per mounted
+//!   v1.1 service and copies those handles into new sessions of the operator
+//!   principal at fixed slots (`llm_gateway` 1, `tool_sandbox` 2,
+//!   `blob_reference` 3). The unbound root is not inserted, and wire slot
+//!   integers are never capability ids. The `READY` line's `service_caps`
+//!   field names each `service:slot:capability_id:generation`.
+//! - `--provision-llm-root` — requires `--enable-llm-gateway` and the
+//!   operator key. The first authenticated gateway call from the operator
+//!   principal opens a host-limited root account for that caller's
+//!   application. Other principals stay unprovisioned. This does not invent
+//!   a child session.
+//! - `--llm-model-price <MODEL>` — optional, repeatable. Installs one
+//!   host-priced model (version 1, 1024 output tokens, 1 microcredit per
+//!   kilotoken). Without it `llm_chat` stays fail-closed on an empty price
+//!   table.
 //!
 //! # Output and exit contract
 //!
@@ -69,6 +85,7 @@ use nlos_system_control::daemon::{
 #[cfg(feature = "daemon")]
 const USAGE: &str = "usage: system-control-daemon --root <DIR> \
 [--auth-socket <PATH>] [--plain-socket <PATH>] [--identity-key-file <PATH>] [--operator-key-file <PATH>] \
+[--provision-service-capabilities] [--provision-llm-root] [--llm-model-price <MODEL>] \
 [--enable-llm-gateway] [--llm-keypool-config <PATH>] \
 [--wasm-sandbox-host <PATH>] [--tool-registry-manifest <PATH>] \
 [--workspace-root <PATH>] [--workspace-id <HEX32>] [--workspace-namespace <HEX32>] [--workspace-revision <N>]";
@@ -93,6 +110,9 @@ fn parsed_arguments() -> Result<ParsedArguments, ParseFailure> {
     let mut plain_socket: Option<PathBuf> = None;
     let mut identity_key_file: Option<PathBuf> = None;
     let mut operator_key_file: Option<PathBuf> = None;
+    let mut provision_service_capabilities = false;
+    let mut provision_llm_root = false;
+    let mut llm_priced_models: Vec<String> = Vec::new();
     let mut enable_llm_gateway = false;
     let mut llm_keypool_config: Option<PathBuf> = None;
     let mut wasm_sandbox_host: Option<PathBuf> = None;
@@ -114,6 +134,9 @@ fn parsed_arguments() -> Result<ParsedArguments, ParseFailure> {
             "--plain-socket" => plain_socket = Some(PathBuf::from(value()?)),
             "--identity-key-file" => identity_key_file = Some(PathBuf::from(value()?)),
             "--operator-key-file" => operator_key_file = Some(PathBuf::from(value()?)),
+            "--provision-service-capabilities" => provision_service_capabilities = true,
+            "--provision-llm-root" => provision_llm_root = true,
+            "--llm-model-price" => llm_priced_models.push(value()?),
             "--enable-llm-gateway" => enable_llm_gateway = true,
             "--llm-keypool-config" => llm_keypool_config = Some(PathBuf::from(value()?)),
             "--wasm-sandbox-host" => wasm_sandbox_host = Some(PathBuf::from(value()?)),
@@ -163,6 +186,15 @@ fn parsed_arguments() -> Result<ParsedArguments, ParseFailure> {
     }
     if let Some(path) = operator_key_file {
         options = options.with_operator_key_file(path);
+    }
+    if provision_service_capabilities {
+        options = options.with_provision_service_capabilities();
+    }
+    if provision_llm_root {
+        options = options.with_provision_llm_root_account();
+    }
+    for model in llm_priced_models {
+        options = options.with_llm_priced_model(model);
     }
     if enable_llm_gateway {
         options = options.with_llm_gateway_discover(llm_keypool_config);
@@ -280,7 +312,7 @@ async fn main() -> ExitCode {
         }
     };
     println!(
-        "READY service=system_control root={} auth_socket={} plain_socket={} principal={} operator_root_receipt={}",
+        "READY service=system_control root={} auth_socket={} plain_socket={} principal={} operator_root_receipt={} service_caps={}",
         daemon.root.display(),
         daemon.auth_socket_path.display(),
         daemon.plain_socket_path.display(),
@@ -292,6 +324,7 @@ async fn main() -> ExitCode {
             || "none".to_owned(),
             |issuance| { hex(issuance.receipt.receipt_id.as_bytes()) }
         ),
+        daemon.service_capability_summary(),
     );
 
     let stop = Arc::new(AtomicBool::new(false));

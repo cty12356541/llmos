@@ -104,7 +104,8 @@ use nlos_capability::service_call::{
 use nlos_capability::{
     CapabilityAuthority, CapabilityAuthorityError, CapabilityHandle, CapabilityIssueDecision,
     CapabilityIssueReceipt, CapabilityRecord, CapabilityRights, CapabilityTarget,
-    IssueRootCapabilityRequest, SignedIssueRootCapabilityRequest, issue_root_command_message,
+    DelegateCapabilityRequest, IssueRootCapabilityRequest, SignedDelegateCapabilityRequest,
+    SignedIssueRootCapabilityRequest, delegate_command_message, issue_root_command_message,
 };
 use nlos_channel::{ChannelAuthority, ChannelAuthorityError};
 use nlos_clock::{AuthorityClock, AuthorityClockError};
@@ -113,8 +114,8 @@ use nlos_commit_coordinator::{
     TaskAuthorityCommitRecoveryWorker,
 };
 use nlos_driver_llm_http::llm_gateway::{
-    Gateway, GatewayConfig, GatewayError, GatewayLimits, PriceRegistry,
-    SERVICE_NAME as LLM_GATEWAY_SERVICE,
+    Gateway, GatewayConfig, GatewayError, GatewayLimits, ModelAccounting, ModelPrice,
+    PriceRegistry, SERVICE_NAME as LLM_GATEWAY_SERVICE,
 };
 use nlos_driver_llm_http::{
     DirectKeyPoolConfig, DirectKeyPoolScheduler, DirectKeySlotConfig, KeySelectionStrategy,
@@ -524,6 +525,18 @@ pub struct DaemonOptions {
     pub tool_registry_manifest: Option<PathBuf>,
     /// One managed-local workspace for `blob_reference`.
     pub workspace: Option<WorkspaceMount>,
+    /// When set, delegate purpose-bound service capabilities from the
+    /// purpose-unbound operator root and copy them into that principal's
+    /// new sessions. Unset stays fail-closed: the root itself is never
+    /// inserted into a session slot.
+    pub provision_service_capabilities: bool,
+    /// When set, the first authenticated `llm_gateway` call from the
+    /// operator principal opens a host-limited root account for that
+    /// caller's application. Other principals stay unprovisioned.
+    pub provision_llm_root_account: bool,
+    /// Exact model ids installed in the gateway price table. Empty keeps
+    /// `llm_chat` fail-closed.
+    pub llm_priced_models: Vec<String>,
 }
 
 /// How the daemon obtains the llm enforcement shim.
@@ -571,6 +584,9 @@ impl DaemonOptions {
             wasm_sandbox_host: None,
             tool_registry_manifest: None,
             workspace: None,
+            provision_service_capabilities: false,
+            provision_llm_root_account: false,
+            llm_priced_models: Vec::new(),
         }
     }
 
@@ -675,6 +691,31 @@ impl DaemonOptions {
     #[must_use]
     pub fn with_workspace(mut self, workspace: WorkspaceMount) -> Self {
         self.workspace = Some(workspace);
+        self
+    }
+
+    /// Delegates ADR-0028 service capabilities from the operator root into
+    /// the operator principal's session slots. Requires an operator key and
+    /// a purpose-unbound root.
+    #[must_use]
+    pub const fn with_provision_service_capabilities(mut self) -> Self {
+        self.provision_service_capabilities = true;
+        self
+    }
+
+    /// Opens an LLM root account for each application of the operator
+    /// principal on first authenticated gateway use.
+    #[must_use]
+    pub const fn with_provision_llm_root_account(mut self) -> Self {
+        self.provision_llm_root_account = true;
+        self
+    }
+
+    /// Adds one model to the gateway price table. Rates are the host's
+    /// fixed demonstration schedule, not a client-supplied price.
+    #[must_use]
+    pub fn with_llm_priced_model(mut self, model: impl Into<String>) -> Self {
+        self.llm_priced_models.push(model.into());
         self
     }
 
@@ -1249,6 +1290,18 @@ fn arm_unwired(arm: &'static str) -> SabiFailure {
     }
 }
 
+/// One purpose-bound capability the daemon delegated from the operator root
+/// and will copy into that principal's sessions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProvisionedServiceCapability {
+    /// Wire service name (`llm_gateway`, `tool_sandbox`, or `blob_reference`).
+    pub service: &'static str,
+    /// Session-local slot index. Never a capability id.
+    pub slot: u64,
+    /// Authority handle resolved from that slot.
+    pub handle: CapabilityHandle,
+}
+
 /// Outcome of the ADR-0022 operator root-issuance step: the durable decision
 /// the capability authority returned (`replayed` distinguishes a restart
 /// replay from a first issuance; both carry the same authority-record and
@@ -1338,6 +1391,11 @@ pub struct SystemControlDaemon {
     pub tool_sandbox: Option<Arc<crate::tool_sandbox_control::ToolSandboxControl>>,
     /// Mounted `blob_reference`. Absent requests fail closed.
     pub blob_reference: Option<Arc<BlobReferenceService>>,
+    /// Purpose-bound capabilities delegated for the operator principal.
+    /// Empty unless [`DaemonOptions::provision_service_capabilities`] ran.
+    pub provisioned_service_capabilities: Vec<ProvisionedServiceCapability>,
+    provisioned_holder: Option<PrincipalId>,
+    provisioned_slots: BTreeMap<u64, CapabilityHandle>,
     service_registrations: Mutex<BTreeMap<u64, CapabilityHandle>>,
     service_sessions: Mutex<BTreeMap<ServiceSessionKey, Arc<crate::service_auth::ServiceSession>>>,
     /// Connection idle budget handed to the persistent serving loops.
@@ -1414,6 +1472,31 @@ impl SystemControlDaemon {
     ) -> nlos_schema::sabi::v1::Envelope {
         ChannelControlService::new(self.channel.as_ref(), AllowAllChannelControlAuthorizer)
             .handle_for_ipc(request, now_monotonic_ns, now_wall_ms)
+    }
+
+    /// READY-line summary of host-provisioned service capabilities.
+    ///
+    /// The form is `none` or `service:slot:capability_id:generation` entries
+    /// separated by commas. The slot is an index. The capability id is the
+    /// authority id a blob command proof must name.
+    #[must_use]
+    pub fn service_capability_summary(&self) -> String {
+        if self.provisioned_service_capabilities.is_empty() {
+            return "none".to_owned();
+        }
+        self.provisioned_service_capabilities
+            .iter()
+            .map(|capability| {
+                format!(
+                    "{}:{}:{}:{}",
+                    capability.service,
+                    capability.slot,
+                    hex(capability.handle.capability_id.as_bytes()),
+                    capability.handle.generation.get()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",")
     }
 
     /// Copies one host-managed capability into the session slot table.
@@ -1942,7 +2025,26 @@ pub fn assemble(
             Arc::clone(authority),
         ))
     });
-    let mounted = mount_v11_services(&options, &identity, authorizer, capabilities.as_ref())?;
+    let llm_root_holder = llm_root_holder(&options, operator_root.as_ref())?;
+    let mounted = mount_v11_services(
+        &options,
+        &identity,
+        authorizer,
+        capabilities.as_ref(),
+        llm_root_holder,
+    )?;
+    let provisioned_service_capabilities = if options.provision_service_capabilities {
+        provision_operator_service_capabilities(
+            identity.as_ref(),
+            capabilities.as_ref(),
+            operator_root.as_ref(),
+            &options,
+        )?
+    } else {
+        Vec::new()
+    };
+    let (provisioned_holder, provisioned_slots) =
+        provisioned_slot_table(&provisioned_service_capabilities, operator_root.as_ref());
     let clock = AuthorityClock::open(options.root.join("clock")).map_err(DaemonError::Clock)?;
     let clock = Arc::new(clock);
     let tasks = Arc::new(
@@ -2076,6 +2178,9 @@ pub fn assemble(
         llm_gateway_plane: mounted.llm,
         tool_sandbox: mounted.tools,
         blob_reference: mounted.blobs,
+        provisioned_service_capabilities,
+        provisioned_holder,
+        provisioned_slots,
         service_registrations: Mutex::new(BTreeMap::new()),
         service_sessions: Mutex::new(BTreeMap::new()),
         connection_idle_timeout: options.connection_idle_timeout,
@@ -2598,6 +2703,189 @@ fn assemble_operator_root(
     }
 }
 
+struct ServiceCapabilitySpec {
+    service: &'static str,
+    slot: u64,
+    purpose: [u8; 32],
+    rights: CapabilityRights,
+    namespace: NamespaceId,
+}
+
+const LLM_SERVICE_RIGHTS: CapabilityRights = CapabilityRights::SEMANTIC_ADJUDICATE
+    .union(CapabilityRights::SEMANTIC_APPEND)
+    .union(CapabilityRights::DELEGATE);
+const TOOL_SERVICE_RIGHTS: CapabilityRights = CapabilityRights::SEMANTIC_ADJUDICATE
+    .union(CapabilityRights::SEMANTIC_APPEND)
+    .union(CapabilityRights::SEMANTIC_RETRACT);
+const BLOB_SERVICE_RIGHTS: CapabilityRights = TOOL_SERVICE_RIGHTS;
+
+fn service_capability_specs(options: &DaemonOptions) -> Vec<ServiceCapabilitySpec> {
+    let mut specs = Vec::new();
+    if !matches!(options.llm_gateway, LlmGatewayMode::Disabled) {
+        specs.push(ServiceCapabilitySpec {
+            service: LLM_GATEWAY_SERVICE,
+            slot: crate::service_auth::SERVICE_CAPABILITY_SLOT_LLM_GATEWAY,
+            purpose: crate::service_auth::PURPOSE_SERVICE_LLM_GATEWAY,
+            rights: LLM_SERVICE_RIGHTS,
+            namespace: NamespaceId::from_bytes([0; 16]),
+        });
+    }
+    if options.wasm_sandbox_host.is_some() {
+        specs.push(ServiceCapabilitySpec {
+            service: TOOL_SANDBOX_SERVICE,
+            slot: crate::service_auth::SERVICE_CAPABILITY_SLOT_TOOL_SANDBOX,
+            purpose: crate::service_auth::PURPOSE_SERVICE_TOOL_SANDBOX,
+            rights: TOOL_SERVICE_RIGHTS,
+            namespace: NamespaceId::from_bytes([0; 16]),
+        });
+    }
+    if let Some(workspace) = &options.workspace {
+        specs.push(ServiceCapabilitySpec {
+            service: crate::blob_control::SERVICE_NAME,
+            slot: crate::service_auth::SERVICE_CAPABILITY_SLOT_BLOB_REFERENCE,
+            purpose: crate::service_auth::PURPOSE_SERVICE_BLOB_REFERENCE,
+            rights: BLOB_SERVICE_RIGHTS,
+            namespace: workspace.namespace,
+        });
+    }
+    specs
+}
+
+fn provisioned_slot_table(
+    capabilities: &[ProvisionedServiceCapability],
+    operator_root: Option<&OperatorRootIssuance>,
+) -> (Option<PrincipalId>, BTreeMap<u64, CapabilityHandle>) {
+    if capabilities.is_empty() {
+        return (None, BTreeMap::new());
+    }
+    let mut slots = BTreeMap::new();
+    for capability in capabilities {
+        slots.insert(capability.slot, capability.handle);
+    }
+    (operator_root.map(|issuance| issuance.record.holder), slots)
+}
+
+/// Delegates one purpose-bound child per mounted v1.1 service from the
+/// purpose-unbound operator root. The unbound root is not registered.
+///
+/// # Errors
+///
+/// Returns [`DaemonError::ServiceMount`] when the root cannot delegate into
+/// the service purposes, and [`DaemonError::Capability`] when delegation is
+/// rejected.
+fn provision_operator_service_capabilities(
+    identity: &IdentityAuthority,
+    capabilities: Option<&Arc<CapabilityAuthority>>,
+    operator_root: Option<&OperatorRootIssuance>,
+    options: &DaemonOptions,
+) -> Result<Vec<ProvisionedServiceCapability>, DaemonError> {
+    let specs = service_capability_specs(options);
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(authority) = capabilities else {
+        return Err(DaemonError::ServiceMount(
+            "service capability provisioning requires a capability authority".to_owned(),
+        ));
+    };
+    let Some(root) = operator_root else {
+        return Err(DaemonError::ServiceMount(
+            "service capability provisioning requires an operator root".to_owned(),
+        ));
+    };
+    if root.record.purpose_digest.is_some()
+        || !root.record.rights.contains(CapabilityRights::DELEGATE)
+    {
+        return Err(DaemonError::ServiceMount(
+            "service capability provisioning requires a purpose-unbound operator root that can delegate"
+                .to_owned(),
+        ));
+    }
+    let Some(key_file) = options.operator_key_file.as_deref() else {
+        return Err(DaemonError::ServiceMount(
+            "service capability provisioning requires an operator key file".to_owned(),
+        ));
+    };
+    let seed = read_operator_key_seed(key_file)?;
+    let signing_key = ed25519_dalek::SigningKey::from_bytes(&seed);
+    let public_key = signing_key.verifying_key().to_bytes();
+    let binding = bootstrap_principal_for_public_key(identity, public_key)?;
+    if binding.principal_id != root.record.holder {
+        return Err(DaemonError::ServiceMount(
+            "operator root holder does not match the operator key".to_owned(),
+        ));
+    }
+    let mut provisioned = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let command = DelegateCapabilityRequest {
+            parent: root.record.handle,
+            delegator_key_id: binding.key_id,
+            recipient_key_id: binding.key_id,
+            target: CapabilityTarget::Namespace(spec.namespace),
+            rights: spec.rights,
+            purpose_digest: Some(spec.purpose),
+            valid_from_ms: OPERATOR_ROOT_VALID_FROM_MS,
+            valid_until_ms: BOOTSTRAP_KEY_VALID_UNTIL_MS,
+            delegation_depth_remaining: OPERATOR_ROOT_DELEGATION_DEPTH.saturating_sub(1),
+            call_limit: None,
+            idempotency_key: service_capability_idempotency_key(
+                public_key,
+                spec.purpose,
+                spec.namespace,
+                spec.rights,
+            ),
+            delegated_at_ms: 0,
+        };
+        let decision = authority
+            .delegate_signed(
+                identity,
+                SignedDelegateCapabilityRequest {
+                    command,
+                    signer: binding.principal_id,
+                    signature: signing_key
+                        .sign(&delegate_command_message(command))
+                        .to_bytes(),
+                },
+            )
+            .map_err(DaemonError::Capability)?;
+        let record = decision.record();
+        if record.purpose_digest != Some(spec.purpose) || record.call_limit.is_some() {
+            return Err(DaemonError::ServiceMount(
+                "delegated service capability did not keep its purpose bound".to_owned(),
+            ));
+        }
+        provisioned.push(ProvisionedServiceCapability {
+            service: spec.service,
+            slot: spec.slot,
+            handle: record.handle,
+        });
+    }
+    Ok(provisioned)
+}
+
+fn service_capability_idempotency_key(
+    public_key: [u8; 32],
+    purpose: [u8; 32],
+    namespace: NamespaceId,
+    rights: CapabilityRights,
+) -> IdempotencyKey {
+    let mut hasher = Sha256::new();
+    hasher.update(b"llmos/system-control-daemon/service-capability-idempotency/v1");
+    hasher.update(public_key);
+    hasher.update(purpose);
+    hasher.update(namespace.as_bytes());
+    hasher.update(rights.bits().to_be_bytes());
+    hasher.update(OPERATOR_ROOT_VALID_FROM_MS.to_be_bytes());
+    hasher.update(BOOTSTRAP_KEY_VALID_UNTIL_MS.to_be_bytes());
+    hasher.update([OPERATOR_ROOT_DELEGATION_DEPTH.saturating_sub(1)]);
+    let digest: [u8; 32] = hasher.finalize().into();
+    IdempotencyKey::from_bytes(
+        digest[..16]
+            .try_into()
+            .expect("SHA-256 prefix has fixed length"),
+    )
+}
+
 /// ADR-0022 operator root-issuance step: read the operator key file under
 /// the checked key-file contract (existence, 64-hex seed, Unix `0600`
 /// permission bits), bootstrap (or idempotently replay) the operator
@@ -2924,11 +3212,34 @@ struct MountedServices {
 
 fn validate_service_mounts(options: &DaemonOptions) -> Result<(), DaemonError> {
     match (&options.wasm_sandbox_host, &options.tool_registry_manifest) {
-        (None, None) | (Some(_), Some(_)) => Ok(()),
-        _ => Err(DaemonError::ServiceMount(
-            "tool sandbox requires both a wasm host and a registry manifest".to_owned(),
-        )),
+        (None, None) | (Some(_), Some(_)) => {}
+        _ => {
+            return Err(DaemonError::ServiceMount(
+                "tool sandbox requires both a wasm host and a registry manifest".to_owned(),
+            ));
+        }
     }
+    if (options.provision_service_capabilities || options.provision_llm_root_account)
+        && options.operator_key_file.is_none()
+    {
+        return Err(DaemonError::ServiceMount(
+            "service provisioning requires an operator key file".to_owned(),
+        ));
+    }
+    if options.provision_llm_root_account && matches!(options.llm_gateway, LlmGatewayMode::Disabled)
+    {
+        return Err(DaemonError::ServiceMount(
+            "llm root provisioning requires a mounted llm gateway".to_owned(),
+        ));
+    }
+    if !options.llm_priced_models.is_empty()
+        && matches!(options.llm_gateway, LlmGatewayMode::Disabled)
+    {
+        return Err(DaemonError::ServiceMount(
+            "an llm model price requires a mounted llm gateway".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn service_mount_requested(options: &DaemonOptions) -> bool {
@@ -2993,11 +3304,43 @@ fn open_gateway(root: &Path, config: GatewayConfig) -> Result<Gateway, DaemonErr
 }
 
 #[allow(clippy::too_many_lines)]
+fn llm_root_holder(
+    options: &DaemonOptions,
+    operator_root: Option<&OperatorRootIssuance>,
+) -> Result<Option<PrincipalId>, DaemonError> {
+    if !options.provision_llm_root_account {
+        return Ok(None);
+    }
+    match operator_root {
+        Some(issuance) => Ok(Some(issuance.record.holder)),
+        None => Err(DaemonError::ServiceMount(
+            "llm root provisioning requires an operator root".to_owned(),
+        )),
+    }
+}
+
+fn gateway_prices(options: &DaemonOptions) -> Result<PriceRegistry, DaemonError> {
+    if options.llm_priced_models.is_empty() {
+        return Ok(PriceRegistry::default());
+    }
+    let prices = options.llm_priced_models.iter().map(|model| ModelPrice {
+        model: model.clone(),
+        version: 1,
+        max_output_tokens: 1_024,
+        accounting: ModelAccounting::NoReasoning,
+        prompt_microcredits_per_kilotoken: 1,
+        output_microcredits_per_kilotoken: 1,
+    });
+    PriceRegistry::new(prices)
+        .map_err(|error: GatewayError| DaemonError::ServiceMount(error.to_string()))
+}
+
 fn mount_v11_services(
     options: &DaemonOptions,
     identity: &Arc<IdentityAuthority>,
     authorizer: Option<Arc<crate::service_auth::AuthorityServiceAuthorizer>>,
     capabilities: Option<&Arc<CapabilityAuthority>>,
+    llm_root_holder: Option<PrincipalId>,
 ) -> Result<MountedServices, DaemonError> {
     if !service_mount_requested(options) {
         return Ok(MountedServices {
@@ -3029,18 +3372,20 @@ fn mount_v11_services(
             &directory,
             GatewayConfig {
                 shim: llm_shim(&options.llm_gateway)?,
-                prices: PriceRegistry::default(),
+                prices: gateway_prices(options)?,
                 limits: GatewayLimits::default(),
                 authorizer: Some(policy),
                 time: Arc::clone(&clock) as Arc<ToolServiceClock>,
             },
         )?;
-        Some(Arc::new(
-            crate::llm_gateway_control::LlmGatewayControlPlane::new(
-                gateway,
-                Arc::clone(&authorizer),
-            ),
-        ))
+        let mut plane = crate::llm_gateway_control::LlmGatewayControlPlane::new(
+            gateway,
+            Arc::clone(&authorizer),
+        );
+        if let Some(holder) = llm_root_holder {
+            plane = plane.with_operator_root_provision(holder, BOOTSTRAP_KEY_VALID_UNTIL_MS);
+        }
+        Some(Arc::new(plane))
     };
     let tools = match (
         options.wasm_sandbox_host.as_deref(),
@@ -3269,11 +3614,22 @@ fn open_service_session(
             return Ok(Arc::clone(existing));
         }
     }
-    let registrations = daemon
+    let mut registrations = if daemon
+        .provisioned_holder
+        .is_some_and(|holder| holder == principal)
+    {
+        daemon.provisioned_slots.clone()
+    } else {
+        BTreeMap::new()
+    };
+    let global_registrations = daemon
         .service_registrations
         .lock()
         .map_err(|_| OpenSessionError::Poisoned)?
         .clone();
+    for (slot, handle) in global_registrations {
+        registrations.insert(slot, handle);
+    }
     let session_id = match daemon
         .llm_gateway_plane
         .as_ref()

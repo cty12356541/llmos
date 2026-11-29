@@ -1377,7 +1377,7 @@
 # ---------------------------------------------------------------------------
 - id: w82-r5-eight-channel-mount-20261130
   path: docs/evidence/stage-e/w82-r5-eight-channel-mount-20261130.md
-  title: "W82-R5：八通道目录挂载与三新服务失败闭合实证"
-  scope: "feat/w82-wave5-eight-channel-mount 在单机 macOS arm64 合流 Stage 2A/2B 后，真实 system-control-daemon 向 Python/TypeScript 提供 system_control、channel、wait_control、operation_control、service_directory、llm_gateway、tool_sandbox、blob_reference；已冻结通道 create/list/query 成功，三新服务在无会话槽、无账户、无价格表时返回 RIGHTS 或 NOT_FOUND。daemon_eight_channel_mount 2 passed，nlos-system-control lib 76 passed，nlos-driver-llm-http lib 10 passed，Py unittest 17 OK，TS adr/tsc/12 suite/live 与 Py 7/7、dogfood pytest 1 passed。不包含成功的 llm_chat、blob mint 或 tool invoke，ADR-0028 维持 ACCEPTED，H8=0"
+  title: "W82-R5：八通道挂载、失败闭合与宿主预置成功路径"
+  scope: "feat/w82-wave5-eight-channel-mount 在单机 macOS arm64 上先记录无槽失败闭合，再在 --provision-service-capabilities 与 --provision-llm-root 下让真实 system-control-daemon 向 operator 会话登记三枚 purpose-bound 槽。query_budget 与带证明的 blob mint/read/release 成功；空价格 llm_chat 为 NOT_SUPPORTED，未注册 child 的 attenuate_budget 为 NOT_FOUND，假 wasm host 的 list_tools 为 Host(StderrLimit)。daemon_eight_channel_mount 3 passed，冻结 TS 12/12 与 Py 7/7 复跑通过。ADR-0028 晋升 VERIFIED。未跑有价格 llm_chat、invoke_tool、ROAD-E-001、Linux/Windows，H8=0"
   assurance: H4
   date: "2026-11-30"

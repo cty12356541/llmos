@@ -1,11 +1,14 @@
 /**
  * Live TypeScript client against a mounted system-control-daemon.
  *
- * Proves ServiceDirectory offers all eight daemon channels, WaitControl and
- * OperationControl still answer, and the three v1.1 channels fail closed
- * after a real handshake. Blob mint/release carry ADR-0028 command proofs.
- * The socket has no API to register a capability slot, provision an LLM
- * account, or register a child session, and the embedded price table is empty.
+ * Proves ServiceDirectory offers all eight daemon channels and the frozen
+ * channel/wait/operation paths still answer. With
+ * `--provision-service-capabilities` and `--provision-llm-root`, the operator
+ * principal receives purpose-bound session slots and a host-limited LLM root
+ * account: query_budget and blob mint/read/release must succeed. llm_chat
+ * stays fail-closed on the empty price table. attenuate_budget stays
+ * fail-closed because no child session is registered. list_tools is reported
+ * as observed; the probe host is not a real wasm runner.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -34,8 +37,6 @@ import {
 } from "../../../sdk/typescript/src/index.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const DEADLINE_NS = 9_000_000_000_000n;
-
 function filled(byte: number, length = 16): Uint8Array {
   return new Uint8Array(length).fill(byte);
 }
@@ -75,6 +76,7 @@ function mountLayout(root: string): string[] {
   chmodSync(host, 0o755);
   writeFileSync(artifact, Buffer.from([0x00, 0x61, 0x73, 0x6d]));
   mkdirSync(workspace);
+  writeFileSync(join(workspace, "probe.bin"), "probe");
   writeFileSync(
     manifest,
     [
@@ -92,6 +94,8 @@ function mountLayout(root: string): string[] {
     seed,
     "--identity-key-file",
     seed,
+    "--provision-service-capabilities",
+    "--provision-llm-root",
     "--enable-llm-gateway",
     "--wasm-sandbox-host",
     host,
@@ -139,9 +143,10 @@ async function readReady(
   return { principal: Uint8Array.from(Buffer.from(hex, "hex")), line: principal };
 }
 
-async function expectRights(
+async function expectServiceError(
   run: () => Promise<unknown>,
   errorType: new (...args: never[]) => SabiServiceError,
+  code: SabiErrorCode,
   snippet: string,
 ): Promise<string> {
   try {
@@ -150,7 +155,7 @@ async function expectRights(
     if (!(error instanceof errorType)) {
       throw error;
     }
-    assert.equal(error.code, SabiErrorCode.RIGHTS, error.safeMessage);
+    assert.equal(error.code, code, error.safeMessage);
     if (snippet.length > 0) {
       assert.ok(error.safeMessage.includes(snippet), error.safeMessage);
     }
@@ -226,58 +231,81 @@ async function main(): Promise<void> {
           error.code === SabiErrorCode.NOT_FOUND,
       );
 
-      const deadline = { deadlineMonotonicNs: DEADLINE_NS };
+      const caps = parseServiceCaps(ready.line);
+      const llmCap = requireCap(caps, "llm_gateway");
+      const toolCap = requireCap(caps, "tool_sandbox");
+      const blobCap = requireCap(caps, "blob_reference");
+      const deadline = { deadlineMonotonicNs: futureDeadlineNs() };
+      const validUntilMs = BigInt(Date.now() + 60_000);
       const idempotencyKey = filled(0x44);
-      const llm = new LlmGatewayClient(rpc, { identity });
-      const tools = new ToolSandboxClient(rpc, { identity });
+      const handles = (cap: ServiceCap) => [
+        { slot: cap.slot, generation: cap.generation },
+      ];
+      const llm = new LlmGatewayClient(rpc, {
+        identity,
+        capabilityHandles: handles(llmCap),
+      });
+      const tools = new ToolSandboxClient(rpc, {
+        identity,
+        capabilityHandles: handles(toolCap),
+      });
       const scope = {
         workspaceId: filled(0x09),
         namespaceId: filled(0x08),
         workspaceRevision: 1n,
-        sourceCapabilityId: filled(0x53),
-        sourceCapabilityGeneration: 1n,
-        issuedAtMs: 1_700_000_000_000n,
+        sourceCapabilityId: blobCap.id,
+        sourceCapabilityGeneration: blobCap.generation,
       };
       const blobs = new BlobReferenceClient(rpc, {
         identity,
+        capabilityHandles: handles(blobCap),
+        commandSigner: signer,
+        commandScope: scope,
+      });
+      const unbound = new BlobReferenceClient(rpc, {
+        identity,
+        capabilityHandles: [],
         commandSigner: signer,
         commandScope: scope,
       });
       const unsigned = new BlobReferenceClient(rpc, { identity });
       const fileDigest = Uint8Array.from(createHash("sha256").update("probe").digest());
+      const mintParams = {
+        pathHandle: "probe.bin",
+        fileDigestSha256: fileDigest,
+        sizeBytes: 5n,
+        maxReads: 1n,
+        maxChunkBytes: 64n,
+        validUntilMs,
+        recipientPrincipalId: ready.principal,
+      };
       await assert.rejects(
-        unsigned.mintReference(
-          {
-            pathHandle: "probe.bin",
-            fileDigestSha256: fileDigest,
-            sizeBytes: 5n,
-            maxReads: 1n,
-            maxChunkBytes: 64n,
-            validUntilMs: 4_102_444_800_000n,
-            recipientPrincipalId: ready.principal,
-          },
-          deadline,
-        ),
+        unsigned.mintReference(mintParams, deadline),
         (error: unknown) =>
           error instanceof BlobReferenceValidationError &&
           error.code === "MISSING_COMMAND_PROOF",
       );
-
-      const account = await expectRights(
-        () => llm.queryBudget(),
-        LlmGatewayError,
-        "no provisioned account",
+      await expectServiceError(
+        () => unbound.mintReference(mintParams, deadline),
+        BlobReferenceError,
+        SabiErrorCode.RIGHTS,
+        "command proof source",
       );
-      await expectRights(
+
+      const budget = await llm.queryBudget(deadline);
+      assert.ok(budget.remaining !== undefined);
+      const chat = await expectServiceError(
         () =>
           llm.llmChat(
             { model: "local-qwen", turns: [{ role: "user", content: "ping" }] },
             { ...deadline, idempotencyKey },
           ),
         LlmGatewayError,
-        "no provisioned account",
+        SabiErrorCode.NOT_SUPPORTED,
+        "",
       );
-      await expectRights(
+      assert.equal(chat.includes("no provisioned account"), false);
+      const attenuate = await expectServiceError(
         () =>
           llm.attenuateBudget(
             {
@@ -288,55 +316,40 @@ async function main(): Promise<void> {
                 totalTokens: 2n,
                 costMicrocredits: 1n,
               },
-              validUntilMs: 4_102_444_800_000n,
+              validUntilMs,
             },
             { ...deadline, idempotencyKey: filled(0x45) },
           ),
         LlmGatewayError,
-        "no provisioned account",
+        SabiErrorCode.NOT_FOUND,
+        "not registered",
       );
-      await expectRights(
-        () => tools.listTools(deadline),
-        ToolSandboxError,
-        "",
-      );
-      const proof = await expectRights(
-        () =>
-          blobs.mintReference(
-            {
-              pathHandle: "probe.bin",
-              fileDigestSha256: fileDigest,
-              sizeBytes: 5n,
-              maxReads: 1n,
-              maxChunkBytes: 64n,
-              validUntilMs: 4_102_444_800_000n,
-              recipientPrincipalId: ready.principal,
-            },
-            deadline,
-          ),
-        BlobReferenceError,
-        "command proof source",
-      );
-      await assert.rejects(
-        blobs.readReference({
-          referenceId: filled(0x61),
+      let toolList = "ok";
+      try {
+        const catalog = await tools.listTools(deadline);
+        toolList = `ok:${catalog.tools.length}`;
+      } catch (error) {
+        if (!(error instanceof ToolSandboxError)) {
+          throw error;
+        }
+        assert.notEqual(error.code, SabiErrorCode.RIGHTS, error.safeMessage);
+        assert.equal(error.safeMessage.includes("binding denied"), false);
+        toolList = describeFailure(error);
+      }
+      const minted = await blobs.mintReference(mintParams, deadline);
+      assert.equal(minted.referenceId.byteLength, 16);
+      const read = await blobs.readReference(
+        {
+          referenceId: minted.referenceId,
           offset: 0n,
-          lengthBytes: 32n,
-        }),
-        (error: unknown) =>
-          error instanceof BlobReferenceError &&
-          error.code === SabiErrorCode.NOT_FOUND &&
-          error.safeMessage.includes("unavailable"),
+          lengthBytes: 64n,
+        },
+        deadline,
       );
-      await expectRights(
-        () => blobs.releaseReference(filled(0x61)),
-        BlobReferenceError,
-        "command proof source",
-      );
-      assert.equal(account.includes("not configured"), false);
-      assert.equal(proof.includes("not configured"), false);
+      assert.equal(read.chunk.byteLength, 5);
+      await blobs.releaseReference(minted.referenceId, deadline);
       console.log(
-        `[w82-r5-ts-live] PASS offered=${offered.join(",")} account=${JSON.stringify(account)} proof=${JSON.stringify(proof)}`,
+        `[w82-r5-ts-live] PASS offered=${offered.join(",")} query_budget=ok llm_chat=${JSON.stringify(chat)} attenuate=${JSON.stringify(attenuate)} list_tools=${JSON.stringify(toolList)} mint=ok read=ok release=ok`,
       );
     } finally {
       rpc.close();
@@ -349,6 +362,55 @@ async function main(): Promise<void> {
       await new Promise((resolve) => daemon.once("exit", resolve));
     }
   }
+}
+
+interface ServiceCap {
+  slot: bigint;
+  generation: bigint;
+  id: Uint8Array;
+}
+
+function parseServiceCaps(line: string): Map<string, ServiceCap> {
+  const field = line.split(" ").find((part) => part.startsWith("service_caps="));
+  const value = field?.slice("service_caps=".length) ?? "";
+  const caps = new Map<string, ServiceCap>();
+  if (value.length === 0 || value === "none") {
+    return caps;
+  }
+  for (const entry of value.split(",")) {
+    const [service, slot, id, generation] = entry.split(":");
+    if (
+      service === undefined ||
+      slot === undefined ||
+      id === undefined ||
+      generation === undefined ||
+      !/^[0-9a-f]{32}$/.test(id)
+    ) {
+      throw new Error(`bad service cap ${entry}`);
+    }
+    caps.set(service, {
+      slot: BigInt(slot),
+      generation: BigInt(generation),
+      id: Uint8Array.from(Buffer.from(id, "hex")),
+    });
+  }
+  return caps;
+}
+
+function requireCap(caps: Map<string, ServiceCap>, service: string): ServiceCap {
+  const cap = caps.get(service);
+  if (cap === undefined) {
+    throw new Error(`READY missing service cap ${service}`);
+  }
+  return cap;
+}
+
+function futureDeadlineNs(): bigint {
+  return BigInt(Date.now()) * 1_000_000n + 120_000_000_000n;
+}
+
+function describeFailure(error: SabiServiceError): string {
+  return `${error.code}:${error.safeMessage}`;
 }
 
 function readFileHex(path: string): string {

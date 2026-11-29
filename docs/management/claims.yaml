@@ -495,7 +495,7 @@
   limitations:
     - "单平台 macOS 对比实验；Linux rlimit 补测、Seatbelt、Component Model/p2 未覆盖（ADR-0015 复审触发器）"
     - "结论已经 ADR-0015 定案（双层隔离：独立 host Process + 进程内 Wasmtime 按信任档分层），候选已晋升 canonical"
-    - "[后续承接] W80 E-SANDBOX-001 已交付 crates/nlos-wasm-sandbox 双层强沙箱（54/54 闭合 U-9）并由 W82-B3 完成库级封装。ADR-0028 已 ACCEPTED；W82-R5 只实证无槽 list_tools 的 RIGHTS，未跑 invoke，不提升本 claim"
+    - "[后续承接] W80 E-SANDBOX-001 已交付 crates/nlos-wasm-sandbox 双层强沙箱（54/54 闭合 U-9）并由 W82-B3 完成库级封装。ADR-0028 已 VERIFIED；W82-R5 §6 的 list_tools 越过 RIGHTS 后停在假 host 的 StderrLimit，未跑 invoke，不提升本 claim"
   source: "stage-b-progress.md §3 B-SANDBOX 行（base a01fd57）：PARTIAL_PASS（结论已定案）"
 
 - requirement_id: B-PROCESS
@@ -2348,7 +2348,7 @@
   assurance: H4
   limitations:
     - "SATISFIED-WITH-BOUNDARIES：已冻结 ServiceDirectory v1 发现协议黄金向量并在本地试用栈与 SurfaceProfile 边界门禁完成确定性验证；跨公网联邦服务目录发现属 E-deferred"
-    - "W82-R5（w82-r5-eight-channel-mount-20261130.md，H4）只证明配置后的 daemon 向 Py/TS negotiate 提供 8 个服务名；三新服务方法调用未成功"
+    - "W82-R5（w82-r5-eight-channel-mount-20261130.md，H4）证明配置后的 daemon 向 Py/TS negotiate 提供 8 个服务名；§6 在预置槽与根账户后 query_budget 与 blob mint/read/release 成功，llm_chat 与 invoke 未成功，不提升本 claim"
   source: "stage-e-progress.md §E.1.1 / §E.2.2 E0,E1（W77-PRE..W77）：PARTIAL_PASS"
 
 - requirement_id: SABI-COMMON-001
@@ -2412,7 +2412,7 @@
   assurance: H4
   limitations:
     - "SATISFIED-WITH-BOUNDARIES：已冻结 PrincipalHandshake v1 线级黄金向量并在 nlos-up 本地栈实证主体身份与能力握手绑定；企业外部 OIDC/SSO 联合身份目录属 E-deferred"
-    - "W82-R5（w82-r5-eight-channel-mount-20261130.md，H4）证明认证会话能到达已挂载的三新服务，但无注册槽时 mint 在源检查处 RIGHTS 失败，命令签名未在 socket 上被验证；不提升本 claim"
+    - "W82-R5（w82-r5-eight-channel-mount-20261130.md，H4）§6 证明有效 command_proof 在已登记 blob 槽上被接受并完成 mint/read/release；无槽证明仍 RIGHTS。篡改证明负例未在本轮 socket 上重跑，不提升本 claim"
   source: "stage-e-progress.md §E.1.1 / §E.2.2 E0,E1（W77-PRE..W77）：PARTIAL_PASS"
 
 - requirement_id: SABI-TRANSPORT-001

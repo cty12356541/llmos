@@ -11,10 +11,12 @@ use std::sync::{Arc, Mutex};
 
 use nlos_capability::service_call::RuntimeCaller;
 use nlos_driver_llm_http::llm_gateway::{
-    ChildBudgetBinding, ChildSessionBinding, Gateway, GatewayAccountBinding, SERVICE_NAME,
+    ChildBudgetBinding, ChildSessionBinding, Gateway, GatewayAccountBinding, GatewayError,
+    RootAccountBinding, SERVICE_NAME,
 };
 use nlos_schema::sabi::v1::{
-    Envelope, RetryDirective, SabiErrorCode, SabiFailure, SabiResponseContext, envelope,
+    Envelope, LlmUsageWire, RetryDirective, SabiErrorCode, SabiFailure, SabiResponseContext,
+    envelope,
 };
 use nlos_schema::{REQUEST_ID_BYTES, decode_sabi_envelope, encode_sabi_envelope};
 use nlos_types::{ApplicationId, Generation, NamespaceId, PrincipalId, ProcessId, SessionId};
@@ -135,6 +137,20 @@ enum PreparedChild {
     Reject(SabiErrorCode, &'static str),
 }
 
+/// Host policy that may open one root account for the operator principal.
+///
+/// The application id comes from the authenticated session's pinned caller.
+/// Limits, namespace, and validity are host constants. Wire selectors cannot
+/// change them, and a different principal is left unprovisioned.
+struct LlmRootProvisionPolicy {
+    principal: PrincipalId,
+    namespace: NamespaceId,
+    authorization_domain: [u8; 16],
+    generation: Generation,
+    valid_until_ms: u64,
+    limits: LlmUsageWire,
+}
+
 /// Authoritative daemon-side registry for managed child sessions and budget
 /// accounts. Selectors on the wire only look up entries here; they never
 /// create authority by themselves.
@@ -145,6 +161,8 @@ pub struct LlmGatewayControlPlane {
     child_sessions: Mutex<BTreeMap<(ProcessId, SessionId), ChildSessionBinding>>,
     child_accounts: Mutex<BTreeMap<RuntimeKey, LlmAccountRoute>>,
     delegations: Mutex<BTreeSet<(CallerKey, RuntimeKey)>>,
+    root_policy: Option<LlmRootProvisionPolicy>,
+    provision_gate: Mutex<()>,
 }
 
 impl LlmGatewayControlPlane {
@@ -158,9 +176,36 @@ impl LlmGatewayControlPlane {
             child_sessions: Mutex::new(BTreeMap::new()),
             child_accounts: Mutex::new(BTreeMap::new()),
             delegations: Mutex::new(BTreeSet::new()),
+            root_policy: None,
+            provision_gate: Mutex::new(()),
         };
         plane.recover_journal_routes();
         plane
+    }
+
+    /// Enables host provisioning of one LLM root account per application of
+    /// `principal`. Unconfigured planes stay fail-closed.
+    #[must_use]
+    pub(crate) fn with_operator_root_provision(
+        mut self,
+        principal: PrincipalId,
+        valid_until_ms: u64,
+    ) -> Self {
+        self.root_policy = Some(LlmRootProvisionPolicy {
+            principal,
+            namespace: NamespaceId::from_bytes([0; 16]),
+            authorization_domain: *b"nlos-llm-root-v1",
+            generation: Generation::INITIAL,
+            valid_until_ms,
+            limits: LlmUsageWire {
+                api_calls: 10_000,
+                prompt_tokens: 1_000_000,
+                completion_tokens: 1_000_000,
+                total_tokens: 2_000_000,
+                cost_microcredits: 1_000_000_000,
+            },
+        });
+        self
     }
 
     #[must_use]
@@ -322,6 +367,53 @@ impl LlmGatewayControlPlane {
 
     fn account_for(&self, caller: RuntimeCaller) -> Option<LlmAccountRoute> {
         self.route_for(caller)
+    }
+
+    /// Returns the caller's route, provisioning a host-configured root when
+    /// the caller is the operator principal and no route exists yet.
+    fn ensure_root_account(
+        &self,
+        caller: RuntimeCaller,
+    ) -> Result<Option<LlmAccountRoute>, &'static str> {
+        if let Some(route) = self.account_for(caller) {
+            return Ok(Some(route));
+        }
+        let Some(policy) = self.root_policy.as_ref() else {
+            return Ok(None);
+        };
+        if caller.principal != policy.principal {
+            return Ok(None);
+        }
+        let _guard = self
+            .provision_gate
+            .lock()
+            .map_err(|_| "LlmGateway root provision lock is poisoned")?;
+        if let Some(route) = self.account_for(caller) {
+            return Ok(Some(route));
+        }
+        let account = self
+            .gateway
+            .provision_root(
+                RootAccountBinding {
+                    principal: caller.principal,
+                    application: caller.application,
+                    namespace: policy.namespace,
+                    authorization_domain: policy.authorization_domain,
+                    generation: policy.generation,
+                    valid_until_ms: policy.valid_until_ms,
+                },
+                policy.limits,
+            )
+            .map_err(root_provision_failure)?;
+        self.register_root_account(
+            caller.principal,
+            caller.application,
+            policy.namespace,
+            account,
+        );
+        self.account_for(caller)
+            .ok_or("LlmGateway root provision was not installed")
+            .map(Some)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -532,12 +624,16 @@ impl<'a> LlmGatewayControl<'a> {
             );
         };
         let _pins = pins;
-        let Some(route) = plane.account_for(caller) else {
-            return failure(
-                request,
-                SabiErrorCode::Rights,
-                "LlmGateway caller has no provisioned account",
-            );
+        let route = match plane.ensure_root_account(caller) {
+            Ok(Some(route)) => route,
+            Ok(None) => {
+                return failure(
+                    request,
+                    SabiErrorCode::Rights,
+                    "LlmGateway caller has no provisioned account",
+                );
+            }
+            Err(message) => return failure(request, SabiErrorCode::Rights, message),
         };
         let child = if request.method == "attenuate_budget" {
             let Ok(decoded) = nlos_schema::decode_attenuate_budget_request(&request.payload) else {
@@ -613,6 +709,21 @@ impl<'a> LlmGatewayControl<'a> {
 }
 
 pub const SERVICE_NAME_CONST: &str = SERVICE_NAME;
+
+fn root_provision_failure(error: GatewayError) -> &'static str {
+    match error {
+        GatewayError::Conflict => "LlmGateway root provision conflicted with an existing account",
+        GatewayError::Quota => "LlmGateway root provision exceeded the account quota",
+        GatewayError::Authorization(_) => "LlmGateway root provision was denied",
+        GatewayError::Durability | GatewayError::WriterBusy => {
+            "LlmGateway root provision could not be stored"
+        }
+        GatewayError::InvalidConfiguration | GatewayError::Arithmetic => {
+            "LlmGateway root provision rejected the host limits"
+        }
+        _ => "LlmGateway root provision failed",
+    }
+}
 
 #[cfg(test)]
 mod tests {
