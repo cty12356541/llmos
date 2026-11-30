@@ -305,6 +305,7 @@ fn wire_failure(error: GatewayError) -> (SabiErrorCode, Option<OperationId>, Ret
         GatewayError::IncompatibleSchema => SabiErrorCode::AbiVersion,
         GatewayError::UnsupportedMethod
         | GatewayError::UnsupportedModel
+        | GatewayError::ProviderModelUnavailable
         | GatewayError::UnsupportedBinding => SabiErrorCode::NotSupported,
         GatewayError::Budget(_) => SabiErrorCode::Budget,
         GatewayError::Quota | GatewayError::WriterBusy => SabiErrorCode::Quota,

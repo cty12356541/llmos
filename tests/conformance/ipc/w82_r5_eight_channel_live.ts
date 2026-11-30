@@ -7,10 +7,12 @@
  * principal receives purpose-bound session slots and a host-limited LLM root
  * account: query_budget and blob mint/read/release must succeed.
  * `--llm-model-price local-qwen` must get llm_chat past the empty price
- * table. `--register-llm-child` is a host registration; attenuate selectors
+ * table. A closed discovered allowlist that does not offer `local-qwen`
+ * fails before an attempt fence. A completed provider reply is also accepted.
+ * `--register-llm-child` is a host registration; attenuate selectors
  * name that child and the child's query_budget reads the attenuated account.
- * list_tools runs the in-tree `nlos-wasm-sandbox-host` against a catalog-only
- * guest. invoke_tool is not called.
+ * list_tools and invoke_tool run the in-tree `nlos-wasm-sandbox-host` against
+ * a guest that exports the catalog and a `run` entry returning JSON `42`.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -114,15 +116,24 @@ function catalogWat(catalog: string): string {
   const escaped = Buffer.from(catalog, "utf8")
     .toString("hex")
     .replace(/../g, (pair) => `\\${pair}`);
+  const result = Buffer.from("42", "utf8")
+    .toString("hex")
+    .replace(/../g, (pair) => `\\${pair}`);
   return [
     "(module",
     '  (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))',
     '  (memory (export "memory") 1)',
     `  (data (i32.const 32) "${escaped}")`,
+    `  (data (i32.const 512) "${result}")`,
     '  (func (export "__nlos_tool_catalog__") (result i32)',
     "    (i32.store (i32.const 0) (i32.const 32))",
     `    (i32.store (i32.const 4) (i32.const ${Buffer.byteLength(catalog)}))`,
     "    (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 12)))",
+    "    (i32.const 0))",
+    '  (func (export "run") (result i32)',
+    "    (i32.store (i32.const 16) (i32.const 512))",
+    "    (i32.store (i32.const 20) (i32.const 2))",
+    "    (drop (call $write (i32.const 1) (i32.const 16) (i32.const 1) (i32.const 28)))",
     "    (i32.const 0))",
     ")",
     "",
@@ -141,7 +152,7 @@ function mountLayout(root: string, host: string): string[] {
     [
       "registration 00112233445566778899aabbccddeeff 0102030405060708090a0b0c0d0e0f10 1",
       `artifact ${artifact}`,
-      "tool echo run 1 1",
+      "tool echo run 3000 10",
       "",
     ].join("\n"),
   );
@@ -444,20 +455,26 @@ async function main(): Promise<void> {
         }
         assert.equal(error.safeMessage.includes("no supported price"), false, error.safeMessage);
         assert.equal(error.safeMessage.includes("no provisioned account"), false, error.safeMessage);
-        const pastAdmission = [
+        assert.equal(
+          error.safeMessage.includes("provider effect requires reconciliation"),
+          false,
+          error.safeMessage,
+        );
+        const knownProviderStop = [
+          "provider does not offer this model",
           "provider call failed",
-          "provider effect requires reconciliation",
-          "provider usage is unknown",
-          "observed usage exceeds the gateway envelope",
-          "gateway budget exhausted",
-          "gateway quota exhausted",
         ].some((snippet) => error.safeMessage.includes(snippet));
-        assert.equal(pastAdmission, true, error.safeMessage);
+        assert.equal(knownProviderStop, true, error.safeMessage);
         chat = describeFailure(error);
       }
       const catalog = await tools.listTools(deadline);
       assert.equal(catalog.tools.length, 1);
       assert.equal(catalog.tools[0]?.name, "echo");
+      const invoked = await tools.invokeTool(
+        { tool: "echo", argumentsJson: "{}" },
+        { ...deadline, idempotencyKey: filled(0x48) },
+      );
+      assert.equal(invoked.outputJson, "42");
       const wrongDigest = Uint8Array.from(fileDigest);
       wrongDigest[0] ^= 0xff;
       await expectServiceError(
@@ -483,7 +500,7 @@ async function main(): Promise<void> {
       assert.equal(read.chunk.byteLength, 5);
       await blobs.releaseReference(minted.referenceId, deadline);
       console.log(
-        `[w82-r5-ts-live] PASS offered=${offered.join(",")} query_budget=ok attenuate=ok child_remaining=${childRemaining} parent_remaining=10000 llm_chat=${JSON.stringify(chat)} list_tools=ok:1 invoke_tool=not-run wrong_digest=ok mint=ok read=ok release=ok`,
+        `[w82-r5-ts-live] PASS offered=${offered.join(",")} query_budget=ok attenuate=ok child_remaining=${childRemaining} parent_remaining=10000 llm_chat=${JSON.stringify(chat)} list_tools=ok:1 invoke_tool=ok:${invoked.outputJson} wrong_digest=ok mint=ok read=ok release=ok`,
       );
     } finally {
       rpc.close();

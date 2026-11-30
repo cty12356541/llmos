@@ -142,6 +142,11 @@ pub struct DiscoveredKeyPoolConfig {
     pub default_model: String,
     pub fast_intent_model: String,
     pub configured_key_slots: usize,
+    /// True when every discovered group, including the default group, publishes
+    /// a non-empty `allowModels` list. The gateway can then reject an unlisted
+    /// model before writing an attempt fence. A direct environment endpoint
+    /// leaves this false: its model list is only a default, not a closed offer.
+    pub model_allowlist_exhaustive: bool,
 }
 
 /// Discovers local `glm-keypool` or direct `LLMOS_LLM_*` configuration from
@@ -278,6 +283,7 @@ where
         default_model,
         fast_intent_model,
         configured_key_slots,
+        model_allowlist_exhaustive: false,
     })
 }
 
@@ -367,6 +373,8 @@ pub fn parse_glm_keypool_config_json(
     let default_model =
         resolve_primary_model(env_model_override, &top_allow_models, &allowed_models);
     let fast_intent_model = default_model.clone();
+    let model_allowlist_exhaustive =
+        allowlist_closed(&top_allow_models) && groups_allowlists_closed(&root);
 
     Ok(DiscoveredKeyPoolConfig {
         source,
@@ -381,6 +389,43 @@ pub fn parse_glm_keypool_config_json(
         default_model,
         fast_intent_model,
         configured_key_slots,
+        model_allowlist_exhaustive,
+    })
+}
+
+fn allowlist_closed(models: &[String]) -> bool {
+    !models.is_empty()
+}
+
+fn groups_allowlists_closed(root: &JsonValue) -> bool {
+    let Some(groups_val) = root.get("groups") else {
+        return true;
+    };
+    if let Some(groups) = groups_val.as_array() {
+        return groups
+            .iter()
+            .all(|group| allowlist_closed(&extract_string_list(group.get("allowModels"))));
+    }
+    if let Some(groups) = groups_val.as_object() {
+        return groups
+            .values()
+            .all(|group| allowlist_closed(&extract_string_list(group.get("allowModels"))));
+    }
+    false
+}
+
+/// Case-insensitive exact match, plus a trailing `*` prefix used by glm-keypool.
+pub(crate) fn model_on_allowlist(allowed: &[String], model: &str) -> bool {
+    let model = model.trim().to_ascii_lowercase();
+    if model.is_empty() {
+        return false;
+    }
+    allowed.iter().any(|pattern| {
+        let pattern = pattern.trim().to_ascii_lowercase();
+        match pattern.strip_suffix('*') {
+            Some(prefix) => model.starts_with(prefix),
+            None => pattern == model,
+        }
     })
 }
 
@@ -984,4 +1029,18 @@ fn truncate_clean(s: &str, max_chars: usize) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod allowlist_tests {
+    use super::model_on_allowlist;
+
+    #[test]
+    fn allowlist_matches_exact_models_and_trailing_wildcards() {
+        let allowed = ["glm-5.3".to_owned(), "grok-4*".to_owned()];
+        assert!(model_on_allowlist(&allowed, "GLM-5.3"));
+        assert!(model_on_allowlist(&allowed, "grok-4.7"));
+        assert!(!model_on_allowlist(&allowed, "local-qwen"));
+        assert!(!model_on_allowlist(&allowed, " grok "));
+    }
 }

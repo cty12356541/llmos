@@ -1467,6 +1467,98 @@ async fn missing_prices_zero_output_and_overflow_reject_before_tcp() {
 }
 
 #[tokio::test]
+async fn closed_provider_allowlist_rejects_a_priced_model_before_tcp() {
+    use nlos_driver_llm_http::{
+        KeyPoolDiscoverySource, LlmEnforcementShim, parse_glm_keypool_config_json,
+    };
+    let (port, hits, server) = provider().await;
+    let path = TestRoot::new();
+    let policy = Arc::new(Policy(AtomicBool::new(true)));
+    let clock = Arc::new(AtomicU64::new(10_000));
+    let mut cfg = config(port, Some(policy), clock);
+    let discovered = parse_glm_keypool_config_json(
+        &format!(
+            r#"{{"listen":{{"host":"127.0.0.1","port":{port}}},"upstreamBase":"https://open.bigmodel.cn","allowModels":["glm-5.3"]}}"#
+        ),
+        None,
+        KeyPoolDiscoverySource::ExplicitPath(std::path::PathBuf::from("fixture")),
+    )
+    .expect("closed allowlist");
+    assert!(discovered.model_allowlist_exhaustive);
+    cfg.shim = LlmEnforcementShim::from_discovered(discovered);
+    let gateway = Gateway::initialize(&path.0, cfg).unwrap();
+    let account = gateway.provision_root(root(), budget(1_000)).unwrap();
+    let error = gateway
+        .llm_chat(&call(1, 1), &account, &chat_request())
+        .await
+        .unwrap_err();
+    assert_eq!(error, GatewayError::ProviderModelUnavailable);
+    assert_eq!(error.to_string(), "provider does not offer this model");
+    assert_eq!(
+        gateway
+            .llm_chat(&call(1, 2), &account, &chat_request())
+            .await
+            .unwrap_err(),
+        GatewayError::ProviderModelUnavailable
+    );
+    let observed = gateway
+        .query_budget(&call(1, 3), &account, &query_request())
+        .unwrap();
+    assert_eq!(observed.remaining, Some(budget(1_000)));
+    assert_eq!(observed.consumed, Some(budget(0)));
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    server.abort();
+}
+
+#[tokio::test]
+async fn completed_client_rejection_is_a_known_provider_failure() {
+    use nlos_driver_llm_http::llm_gateway::ReconciliationStatus;
+    let (port, mut hits, server) = endpoint(vec![
+        Reply::response(400, r#"{"error":{"message":"model rejected"}}"#),
+        Reply::response(500, "upstream failed after dispatch"),
+    ])
+    .await;
+    let path = TestRoot::new();
+    let policy = Arc::new(Policy(AtomicBool::new(true)));
+    let clock = Arc::new(AtomicU64::new(10_000));
+    let gateway = Gateway::initialize(&path.0, config(port, Some(policy), clock)).unwrap();
+    let account = gateway.provision_root(root(), budget(1_000)).unwrap();
+    let rejected = gateway
+        .llm_chat(&call(1, 1), &account, &chat_request())
+        .await
+        .unwrap_err();
+    assert_eq!(rejected, GatewayError::ProviderFailure);
+    assert_eq!(
+        gateway
+            .llm_chat(&call(1, 2), &account, &chat_request())
+            .await
+            .unwrap_err(),
+        GatewayError::ProviderFailure
+    );
+    wait_hit(&mut hits, 0).await;
+    let unknown = gateway
+        .llm_chat(&call(2, 1), &account, &chat_request())
+        .await
+        .unwrap_err();
+    let GatewayError::EffectUnknown(operation) = unknown else {
+        panic!("ambiguous upstream failure must stay unknown, got {unknown:?}");
+    };
+    assert_eq!(
+        gateway.reconciliation(operation).unwrap().unwrap().status,
+        ReconciliationStatus::EffectUnknown
+    );
+    assert_eq!(
+        gateway
+            .query_budget(&call(3, 1), &account, &query_request())
+            .unwrap()
+            .consumed,
+        Some(budget(0))
+    );
+    wait_hit(&mut hits, 1).await;
+    server.abort();
+}
+
+#[tokio::test]
 async fn authority_ancestor_shrink_after_dispatch_rejects_child_settlement() {
     use nlos_driver_llm_http::llm_gateway::ReconciliationStatus;
     use nlos_resource::{ResourceAuthority, UpdateLlmTokenBudgetRequest};

@@ -1,10 +1,20 @@
 # 阶段 E 权威进度单（兼容制度与生态规模化）
 
+## 2026-11-30 W82-R5 闭合白名单与 fixture invoke
+
+> **结论先行**：同一集成分支上，`local-qwen` 的 `EFFECT_UNKNOWN` 来自本地 key pool 在转发上游前的 HTTP 400，而网关已先写 attempt fence。闭合发现白名单现在在 `Prepare` 之前返回 `NOT_SUPPORTED`（16）`provider does not offer this model`。macOS arm64 真实 socket 上，先前通过的 `negotiate`、`query_budget`、`attenuate_budget`、子查询、`list_tools`、错摘要与 blob mint/read/release 仍通过；`invoke_tool` 对目录 guest 的 `run` 返回 JSON `42`。没有完成的外部聊天回复。证据见 [w82-r5-eight-channel-mount-20261130.md](../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §8（`H4`）。[ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 维持 **`VERIFIED`**，决策 1A 未放宽。台账计数不变：**`169 claims / 225 evidence` / `17 risks`（`open_P0 = 0`，`H8 = 0`）**。
+>
+> **仍未闭合**：外部提供者上的完成 `llm_chat`、篡改 `command_proof`、`PreparedToolInput`、工具终态唤醒、`NLOS_DOGFOOD_EXPECT_FULL`、§7.2 schema/golden、`ROAD-E-001`、Linux/Windows。本轮没有复跑 TypeScript `12/12`、Python `7/7` 或 dogfood。`purpose_digest = None` 的根仍然不能授权三新服务。
+
+| Wave / 车道 | 范围与核心交付 | 实测数据与保障等级 | 诚实未闭环边界 |
+|---|---|---|---|
+| `W82-R5` 白名单与 invoke | 闭合 allowlist 在 fence 前失败；完成的 4xx 不再记未知效应；live `invoke_tool` 跑目录 `run` | `H4`：driver lib `11`、gateway `24`、keypool `9`；daemon `daemon_eight_channel_mount` `4 passed`；driver `clippy -D warnings` 与 `fmt --all --check` 为 0；TS live 退出 0，`llm_chat=16`，`invoke_tool=42` | 见上；未跑 daemon lib、TS `12/12`、Py `7/7` 与三平台 |
+
 ## 2026-11-30 W82-R5 价格、宿主 child 与 wasm catalog
 
 > **结论先行**：同一集成分支上，live 探针传入 `--llm-model-price local-qwen` 与 `--register-llm-child`，wasm host 改为本树 `nlos-wasm-sandbox-host`。macOS arm64 真实 socket 上，匹配选择器的 `attenuate_budget` 成功，子会话 `query_budget` 的 `api_calls` limit 与 remaining 都是 `1`，父账户在衰减后仍是 `10000`；`list_tools` 返回一条 `echo`；`llm_chat` 越过空价格错误，停在 `EFFECT_UNKNOWN`（19）/`provider effect requires reconciliation`；错文件摘要 mint 为 `INVALID_ARGUMENT`。`invoke_tool` 没有调用。证据见 [w82-r5-eight-channel-mount-20261130.md](../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §7（`H4`）。[ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 维持 **`VERIFIED`**，决策 1A 未放宽。台账计数不变：**`169 claims / 225 evidence` / `17 risks`（`open_P0 = 0`，`H8 = 0`）**。
 >
-> **仍未闭合**：完成的 `llm_chat`、`invoke_tool`、篡改 `command_proof`、`PreparedToolInput`、工具终态唤醒、`NLOS_DOGFOOD_EXPECT_FULL`、§7.2 schema/golden、`ROAD-E-001`、Linux/Windows 与 PR。本轮没有复跑 TypeScript `12/12`。`purpose_digest = None` 的根仍然不能授权三新服务。
+> **仍未闭合（本节当时）**：完成的 `llm_chat`、`invoke_tool`、篡改 `command_proof`、`PreparedToolInput`、工具终态唤醒、`NLOS_DOGFOOD_EXPECT_FULL`、§7.2 schema/golden、`ROAD-E-001`、Linux/Windows 与 PR。本轮没有复跑 TypeScript `12/12`。`purpose_digest = None` 的根仍然不能授权三新服务。文首一节已把 `llm_chat` 从 `EFFECT_UNKNOWN` 改为白名单 `NOT_SUPPORTED`，并跑通 fixture `invoke_tool`。
 
 | Wave / 车道 | 范围与核心交付 | 实测数据与保障等级 | 诚实未闭环边界 |
 |---|---|---|---|
@@ -660,7 +670,7 @@ flowchart LR
    | `W82-D` | Python 独立 wheel 打包与 Ed25519 认证持久会话前置件已合并。见 [PR #42](https://github.com/cty12356541/llmos/pull/42)。 | 通过 `B82-SDK` 后补齐 Python/TS 客户端与跨进程 conformance。 |
    | `W82-INT` | 设计终裁登记、`sha2` 预锁与上述实现合流。见 [PR #44](https://github.com/cty12356541/llmos/pull/44)和 [PR #47](https://github.com/cty12356541/llmos/pull/47)。 | 通过 `B82-INT` 后验收三通道挂载、吊销联动、外部双脑 Dogfood 与 `[ROAD-E-001]` 完整回归，提交 Evidence 和台账回执。 |
 
-**当前状态与保障等级**。`W82` 为 `IN_PROGRESS / PARTIALLY_MERGED`：**`W82-A`（三平台 DONE）、`W82-B`（三服务库三平台 DONE）、`W82-C`（macOS 本地 ACCEPTANCE PASS，三平台 CI 待跑）与 `W82-D`（macOS 本地 Py/TS SDK + wheel + 受限 IPC 一致性，三平台 CI 待跑）均已落盘相应证据，整车道为 `4/5` 本地完成、`W82-INT` 保持 `IN_PROGRESS / PARTIAL`**。`W82-R3` 产出的 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 已于 2026-11-30 由维护者签认为 `ACCEPTED`，并在同日宿主预置修复后晋升 `VERIFIED`：真实 socket 上 `query_budget` 与带证明的 blob mint/read/release 成功；随后 §7 闭合已登记 child 的 `attenuate_budget`、子账户查询与 `list_tools` catalog，`llm_chat` 在价格之后停在 `EFFECT_UNKNOWN`，`invoke_tool` 与外部 `qq-agent` 全路径仍未闭合（[2026-11-30 价格与 child 记录](./stage-e-progress.md#2026-11-30-w82-r5-价格宿主-child-与-wasm-catalog)）。`E-DOGFOOD-001` 仍为 `POC` 反例。[最新 W82-R5 记录](./stage-e-progress.md#2026-11-30-w82-r5-价格宿主-child-与-wasm-catalog) · [Wave 3 收口记录](./stage-e-progress.md#2026-11-21-w82-r3-并行推进台账校准与-adr-0028-待签认) · [Wave 2 集成预检](./stage-e-progress.md#2026-11-21-w82-r2-集成预检与合规收口)
+**当前状态与保障等级**。`W82` 为 `IN_PROGRESS / PARTIALLY_MERGED`：**`W82-A`（三平台 DONE）、`W82-B`（三服务库三平台 DONE）、`W82-C`（macOS 本地 ACCEPTANCE PASS，三平台 CI 待跑）与 `W82-D`（macOS 本地 Py/TS SDK + wheel + 受限 IPC 一致性，三平台 CI 待跑）均已落盘相应证据，整车道为 `4/5` 本地完成、`W82-INT` 保持 `IN_PROGRESS / PARTIAL`**。`W82-R3` 产出的 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 已于 2026-11-30 由维护者签认为 `ACCEPTED`，并在同日宿主预置修复后晋升 `VERIFIED`：真实 socket 上 `query_budget` 与带证明的 blob mint/read/release 成功；随后 §7 曾把 `llm_chat` 停在 `EFFECT_UNKNOWN`。§8 改为闭合白名单上的 `NOT_SUPPORTED`，fixture `invoke_tool` 返回 `42`；外部聊天与 `qq-agent` 全路径仍未闭合（[2026-11-30 白名单与 invoke 记录](./stage-e-progress.md#2026-11-30-w82-r5-闭合白名单与-fixture-invoke)）。`E-DOGFOOD-001` 仍为 `POC` 反例。[最新 W82-R5 记录](./stage-e-progress.md#2026-11-30-w82-r5-闭合白名单与-fixture-invoke) · [Wave 3 收口记录](./stage-e-progress.md#2026-11-21-w82-r3-并行推进台账校准与-adr-0028-待签认) · [Wave 2 集成预检](./stage-e-progress.md#2026-11-21-w82-r2-集成预检与合规收口)
 
 ### E.6.1.10 W82-R2 合流与前置签认清册（2026-11-21）
 
