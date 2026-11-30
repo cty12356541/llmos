@@ -3,7 +3,7 @@
 - **证据 ID**：`w82-r5-eight-channel-mount-20261130`
 - **任务 / 波次 / 车道**：`W82-R5-INT-E2E` 与随后的宿主预置修复 / Wave `W82-R5`（集成分支 `feat/w82-wave5-eight-channel-mount`，Stage 3 基线 `bd411c1c419ad08488cd6fb6d9b12570734ae41f`，Stage 3 集成尖 `eb0dbf8cf922b4a6cfb51dbf112933c9fcf2146d`）
 - **日期**：`2026-11-30`
-- **保障等级与状态**：`H4`（单机 macOS arm64 真实 `system-control-daemon` + Python/TypeScript 客户端）。§4 是 Stage 3 的失败闭合。§6 是价格表为空、host 文件为 `not-executed` 时的预置记录。§7 是修复前的 live 矩阵：`llm_chat` 越过价格后为 `EFFECT_UNKNOWN`。§8 是当前矩阵：同一探针下 `llm_chat` 为 `NOT_SUPPORTED` / `provider does not offer this model`，`invoke_tool` 返回 JSON `42`。`--register-llm-child` 仍让匹配选择器的 `attenuate_budget` 成功，子会话 `query_budget` 读到衰减账户；真实 `nlos-wasm-sandbox-host` 上 `list_tools` 返回一条 `echo`。错文件摘要的 mint 为 `INVALID_ARGUMENT`。
+- **保障等级与状态**：`H4`（单机 macOS arm64 真实 `system-control-daemon` + Python/TypeScript 客户端）。§4 是 Stage 3 的失败闭合。§6 是价格表为空、host 文件为 `not-executed` 时的预置记录。§7 是修复前的 live 矩阵：`llm_chat` 越过价格后为 `EFFECT_UNKNOWN`。§8 是白名单与 fixture invoke 矩阵：同一探针下 `llm_chat` 为 `NOT_SUPPORTED` / `provider does not offer this model`，`invoke_tool` 返回 JSON `42`。§9 在同一探针上把 `command_proof` 签名首字节翻转，mint 被拒绝，随后正确证明的 mint/read/release 仍成功，并修正 Windows 上不绝对的工具清单样例路径。`--register-llm-child` 仍让匹配选择器的 `attenuate_budget` 成功，子会话 `query_budget` 读到衰减账户；真实 `nlos-wasm-sandbox-host` 上 `list_tools` 返回一条 `echo`。错文件摘要的 mint 为 `INVALID_ARGUMENT`。
 - **依据**：[ADR-0028](../../management/adrs/0028-w82-int-service-authorization-and-wire-binding.md)（§6 满足本车道的晋升条件，状态为 `VERIFIED`；§7.2 的 schema/golden、`ROAD-E-001`、三平台与 `invoke_tool` 成功路径仍未跑）
 
 ---
@@ -216,4 +216,31 @@ TypeScript live 原文：
 | 错文件摘要 mint | `INVALID_ARGUMENT` | `differs from its mint-time commitment` |
 | 正确摘要的 blob mint / read / release | 通过 | read 返回 5 字节 |
 
-未跑：`nlos-system-control` lib、TypeScript `12/12`、Python `7/7`、dogfood、篡改 `command_proof`、schema/golden、`ROAD-E-001`、Linux/Windows、`NLOS_DOGFOOD_EXPECT_FULL`、外部提供者上的完成聊天。`H8 = 0`。台账计数不改。
+未跑：`nlos-system-control` lib、TypeScript `12/12`、Python `7/7`、dogfood、篡改 `command_proof`、schema/golden、`ROAD-E-001`、Linux/Windows、`NLOS_DOGFOOD_EXPECT_FULL`、外部提供者上的完成聊天。`H8 = 0`。台账计数不改。单字节 `command_proof` 篡改与 Windows 清单路径由 §9 接上。
+
+## 9. 篡改 command_proof 与 Windows 清单绝对路径（2026-11-30）
+
+PR [#63](https://github.com/cty12356541/llmos/pull/63) 在尖 `37e9048269e5371f4058b1cfbad725e74ead03d1` 上，`windows-latest` 与 `daemon feature (windows-latest)` 都失败在 `tool_sandbox_control::tests::manifest_requires_absolute_artifact_and_nonzero_epoch`。样例路径 `/tmp/tool.wasm` 在 Windows 上不是绝对路径，解析器返回 `tool artifact path must be absolute`。macOS 与 Ubuntu 的对应检查是成功的。Scale probe 两条为 `skipped`。其余当时已完成的检查为成功。
+
+修复只改测试样例：Unix 仍用 `/tmp/tool.wasm`，Windows 用 `C:\nlos\tool.wasm`，并断言解析结果 `is_absolute`。相对路径 `tool.wasm` 的拒绝不变。这不放宽运行时的绝对路径检查。
+
+本轮命令（`CARGO_TARGET_DIR` 为集成树 `target/`，TypeScript 用主检出 `node_modules/.bin/tsx`，平台 macOS arm64，`rustc 1.99.0`）：
+
+| 命令 | 退出码 | 结果 |
+|---|---:|---|
+| `cargo fmt -p nlos-system-control -- --check` | 0 | 零差异 |
+| `cargo test -p nlos-system-control --features daemon --lib manifest_requires_absolute_artifact_and_nonzero_epoch -- --test-threads=8` | 0 | `1 passed`；`75 filtered out` |
+| `cargo clippy -p nlos-system-control --features daemon --all-targets -- -D warnings` | 0 | 零警告 |
+| `tsx tests/conformance/ipc/w82_r5_eight_channel_live.ts` | 0 | 见下方原文 |
+
+TypeScript live 原文：
+
+```text
+[w82-r5-ts-live] PASS offered=system_control,channel,wait_control,operation_control,service_directory,llm_gateway,tool_sandbox,blob_reference query_budget=ok attenuate=ok child_remaining=1 parent_remaining=10000 llm_chat="16:provider does not offer this model" list_tools=ok:1 invoke_tool=ok:42 wrong_digest=ok tampered_proof=ok mint=ok read=ok release=ok
+```
+
+`tampered_proof` 使用同一 operator seed 的签名，只把 `command_proof.signature` 的首字节翻转后再 mint。服务返回 `DURABILITY`（12），`safe_message` 为 `Blob capability authority failed`。随后用未篡改证明的 mint/read/release 仍成功。这是线端单字节签名负例，不是 `path_handle`、`recipient_principal_id`、`max_reads` 或 scope 字段逐项篡改矩阵，也不是生产 `CapabilityAuthorizer`。
+
+`llm_chat` 仍是 `NOT_SUPPORTED` / `provider does not offer this model`。没有完成的外部聊天回复。
+
+未跑：TypeScript `12/12`、Python `7/7`、dogfood、schema/golden、`ROAD-E-001`、`NLOS_DOGFOOD_EXPECT_FULL`、外部提供者上的完成聊天，以及本提交之后的 Linux/Windows CI。`H8 = 0`。台账计数不改。

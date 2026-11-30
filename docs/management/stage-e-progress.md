@@ -1,10 +1,20 @@
 # 阶段 E 权威进度单（兼容制度与生态规模化）
 
+## 2026-11-30 W82-R5 篡改证明负例与 Windows 清单路径
+
+> **结论先行**：PR #63 尖 `37e9048269e5371f4058b1cfbad725e74ead03d1` 的 `windows-latest` 与 `daemon feature (windows-latest)` 失败，因为工具清单样例 `/tmp/tool.wasm` 在 Windows 上不是绝对路径。测试改为当前平台的绝对路径，运行时检查没有放宽。macOS arm64 上该单测 `1 passed`，daemon feature `clippy -D warnings` 与 `fmt` 检查为 0。同一 live 探针把 `command_proof` 签名首字节翻转，mint 返回 `DURABILITY` / `Blob capability authority failed`，随后正确证明的 mint/read/release 仍成功。`llm_chat` 仍是 `NOT_SUPPORTED` / `provider does not offer this model`，没有完成的外部聊天回复。证据见 [w82-r5-eight-channel-mount-20261130.md](../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §9（`H4`）。[ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 维持 **`VERIFIED`**，决策 1A/2A/3A/4 未放宽。台账计数不变：**`169 claims / 225 evidence` / `17 risks`（`open_P0 = 0`，`H8 = 0`）**。
+>
+> **仍未闭合**：外部提供者上的完成 `llm_chat`、`path_handle` / `recipient` / `max_reads` / scope 逐字段篡改矩阵、`PreparedToolInput`、工具终态唤醒、`NLOS_DOGFOOD_EXPECT_FULL`、§7.2 schema/golden、`ROAD-E-001`，以及本提交之后的 Linux/Windows CI。本轮没有复跑 TypeScript `12/12`、Python `7/7` 或 dogfood。`purpose_digest = None` 的根仍然不能授权三新服务。
+
+| Wave / 车道 | 范围与核心交付 | 实测数据与保障等级 | 诚实未闭环边界 |
+|---|---|---|---|
+| `W82-R5` 证明负例与 Windows 路径 | 清单样例使用平台绝对路径；live 单字节 `command_proof` 签名拒绝 | `H4`：清单单测 `1 passed`；daemon `clippy -D warnings` 与 `fmt` 检查为 0；TS live 退出 0，`tampered_proof=ok`，`llm_chat=16` | 见上；Windows/Linux 以本提交 CI 为准，本文不记为已绿 |
+
 ## 2026-11-30 W82-R5 闭合白名单与 fixture invoke
 
 > **结论先行**：同一集成分支上，`local-qwen` 的 `EFFECT_UNKNOWN` 来自本地 key pool 在转发上游前的 HTTP 400，而网关已先写 attempt fence。闭合发现白名单现在在 `Prepare` 之前返回 `NOT_SUPPORTED`（16）`provider does not offer this model`。macOS arm64 真实 socket 上，先前通过的 `negotiate`、`query_budget`、`attenuate_budget`、子查询、`list_tools`、错摘要与 blob mint/read/release 仍通过；`invoke_tool` 对目录 guest 的 `run` 返回 JSON `42`。没有完成的外部聊天回复。证据见 [w82-r5-eight-channel-mount-20261130.md](../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §8（`H4`）。[ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 维持 **`VERIFIED`**，决策 1A 未放宽。台账计数不变：**`169 claims / 225 evidence` / `17 risks`（`open_P0 = 0`，`H8 = 0`）**。
 >
-> **仍未闭合**：外部提供者上的完成 `llm_chat`、篡改 `command_proof`、`PreparedToolInput`、工具终态唤醒、`NLOS_DOGFOOD_EXPECT_FULL`、§7.2 schema/golden、`ROAD-E-001`、Linux/Windows。本轮没有复跑 TypeScript `12/12`、Python `7/7` 或 dogfood。`purpose_digest = None` 的根仍然不能授权三新服务。
+> **仍未闭合（本节当时）**：外部提供者上的完成 `llm_chat`、篡改 `command_proof`、`PreparedToolInput`、工具终态唤醒、`NLOS_DOGFOOD_EXPECT_FULL`、§7.2 schema/golden、`ROAD-E-001`、Linux/Windows。本轮没有复跑 TypeScript `12/12`、Python `7/7` 或 dogfood。`purpose_digest = None` 的根仍然不能授权三新服务。文首一节已补上单字节 `command_proof` 签名拒绝，并修正 Windows 清单样例路径。
 
 | Wave / 车道 | 范围与核心交付 | 实测数据与保障等级 | 诚实未闭环边界 |
 |---|---|---|---|

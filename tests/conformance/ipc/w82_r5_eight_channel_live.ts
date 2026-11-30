@@ -13,6 +13,8 @@
  * name that child and the child's query_budget reads the attenuated account.
  * list_tools and invoke_tool run the in-tree `nlos-wasm-sandbox-host` against
  * a guest that exports the catalog and a `run` entry returning JSON `42`.
+ * A mint whose command_proof signature has one flipped byte must be rejected
+ * before the successful mint/read/release.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -53,6 +55,14 @@ const CATALOG_JSON =
 
 function hexId(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("hex");
+}
+
+class TamperedCommandSigner extends Ed25519Signer {
+  override sign(message: Uint8Array): Uint8Array {
+    const signature = super.sign(message);
+    signature[0] ^= 0xff;
+    return signature;
+  }
 }
 
 function childRegistrationFlag(): string {
@@ -487,6 +497,22 @@ async function main(): Promise<void> {
         SabiErrorCode.INVALID_ARGUMENT,
         "differs from its mint-time commitment",
       );
+      const tampered = new BlobReferenceClient(rpc, {
+        identity,
+        capabilityHandles: handles(blobCap),
+        commandSigner: new TamperedCommandSigner(seed),
+        commandScope: scope,
+      });
+      await expectServiceError(
+        () =>
+          tampered.mintReference(mintParams, {
+            ...deadline,
+            idempotencyKey: filled(0x49),
+          }),
+        BlobReferenceError,
+        SabiErrorCode.DURABILITY,
+        "Blob capability authority failed",
+      );
       const minted = await blobs.mintReference(mintParams, deadline);
       assert.equal(minted.referenceId.byteLength, 16);
       const read = await blobs.readReference(
@@ -500,7 +526,7 @@ async function main(): Promise<void> {
       assert.equal(read.chunk.byteLength, 5);
       await blobs.releaseReference(minted.referenceId, deadline);
       console.log(
-        `[w82-r5-ts-live] PASS offered=${offered.join(",")} query_budget=ok attenuate=ok child_remaining=${childRemaining} parent_remaining=10000 llm_chat=${JSON.stringify(chat)} list_tools=ok:1 invoke_tool=ok:${invoked.outputJson} wrong_digest=ok mint=ok read=ok release=ok`,
+        `[w82-r5-ts-live] PASS offered=${offered.join(",")} query_budget=ok attenuate=ok child_remaining=${childRemaining} parent_remaining=10000 llm_chat=${JSON.stringify(chat)} list_tools=ok:1 invoke_tool=ok:${invoked.outputJson} wrong_digest=ok tampered_proof=ok mint=ok read=ok release=ok`,
       );
     } finally {
       rpc.close();

@@ -1,6 +1,6 @@
 # ADR-0028：W82-INT 三新服务权限映射、线端命令签名、子预算绑定与实时挂载架构决策
 
-- **状态**：**`VERIFIED`**（**2026-11-30 人类维护者正式签认推荐组合 `1A / 2A / 3A / 4`**——维护者在获呈 §6 签认矩阵与 `W82-R5-PROTO-SCHEMA` 车道全绿验收门回执后批复「按你建议的来」，对应矩阵推荐全项；自此 `W82-R5` 获准按本 ADR 实施 `GAP-1 / GAP-2 Part B / GAP-3` 与全 8 通道 `SystemControlDaemon` 实时挂载。2026-11-30 `W82-R5-INT-E2E` 先在 macOS 合流挂载：目录提供 8 个服务名，已冻结通道可调用，三新服务在无会话槽与无账户时失败闭合，当时没有成功的 `llm_chat`、blob mint/release 或 tool invoke。同日宿主预置修复在真实 socket 上闭合了带证明的 blob mint/read/release 与 `query_budget`，已冻结 conformance 仍为 TypeScript `12/12`、Python `7/7`，证据见 [w82-r5-eight-channel-mount-20261130.md](../../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §6，**因此本 ADR 晋升 `VERIFIED`**。随后 §7 在同一 socket 上用 `--llm-model-price local-qwen` 与 `--register-llm-child` 继续取证：匹配的 `attenuate_budget` 与子账户 `query_budget` 成功，真实 wasm host 的 `list_tools` 返回 `echo`，`llm_chat` 越过价格后一度为 `EFFECT_UNKNOWN`。同日 §8 把它改成闭合白名单上的 `NOT_SUPPORTED` / `provider does not offer this model`，并把目录 guest 的 `invoke_tool` 跑通为 JSON `42`。错文件摘要为 `INVALID_ARGUMENT`。外部提供者上的完成 `llm_chat`、篡改 `command_proof`、§7.2 的 schema/golden 与 `ROAD-E-001`、Linux/Windows 仍未闭合。2026-11-21 `W82-R3` 立项 `PROPOSED`）
+- **状态**：**`VERIFIED`**（**2026-11-30 人类维护者正式签认推荐组合 `1A / 2A / 3A / 4`**——维护者在获呈 §6 签认矩阵与 `W82-R5-PROTO-SCHEMA` 车道全绿验收门回执后批复「按你建议的来」，对应矩阵推荐全项；自此 `W82-R5` 获准按本 ADR 实施 `GAP-1 / GAP-2 Part B / GAP-3` 与全 8 通道 `SystemControlDaemon` 实时挂载。2026-11-30 `W82-R5-INT-E2E` 先在 macOS 合流挂载：目录提供 8 个服务名，已冻结通道可调用，三新服务在无会话槽与无账户时失败闭合，当时没有成功的 `llm_chat`、blob mint/release 或 tool invoke。同日宿主预置修复在真实 socket 上闭合了带证明的 blob mint/read/release 与 `query_budget`，已冻结 conformance 仍为 TypeScript `12/12`、Python `7/7`，证据见 [w82-r5-eight-channel-mount-20261130.md](../../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §6，**因此本 ADR 晋升 `VERIFIED`**。随后 §7 在同一 socket 上用 `--llm-model-price local-qwen` 与 `--register-llm-child` 继续取证：匹配的 `attenuate_budget` 与子账户 `query_budget` 成功，真实 wasm host 的 `list_tools` 返回 `echo`，`llm_chat` 越过价格后一度为 `EFFECT_UNKNOWN`。同日 §8 把它改成闭合白名单上的 `NOT_SUPPORTED` / `provider does not offer this model`，并把目录 guest 的 `invoke_tool` 跑通为 JSON `42`。错文件摘要为 `INVALID_ARGUMENT`。外部提供者上的完成 `llm_chat`、§7.2 的 schema/golden 与 `ROAD-E-001`、Linux/Windows 仍未闭合。同日 §9 在真实 socket 上把 `command_proof` 签名首字节翻转，mint 返回 `DURABILITY` / `Blob capability authority failed`，随后正确证明的 mint/read/release 仍成功。这不覆盖字段逐项篡改矩阵。2026-11-21 `W82-R3` 立项 `PROPOSED`）
 - **日期**：2026-11-21
 - **Owner**：W82-INT 集成工作族（`nlos-system-control` / `nlos-capability` / `nlos-driver-llm-http` / `nlos-wasm-sandbox` / `nlos-schema` / Python & TypeScript SDK）
 - **基线快照**：`9414000f9b19179ca0922d95bbf81e21eff137ab`（Wave `W82-R3` 第一波次独立架构决策车道 `W82-R3-GAP-ADR`）
@@ -313,7 +313,11 @@ Stage 3 在 `feat/w82-wave5-eight-channel-mount` 合流了 Stage 2A/2B，并按 
 
 ### 7.6 `W82-R5` 闭合白名单与 fixture invoke（2026-11-30）
 
-本段不改变 1A/2A/3A/4。证据 §8：`local-qwen` 的 `EFFECT_UNKNOWN` 是本地 key pool 在转发上游前的模型拒绝，被已经写下的 attempt fence 记成未知效应。闭合的发现白名单现在在写 fence 之前返回 `NOT_SUPPORTED`。完成的 HTTP 400/404/413/422 重放为 `provider call failed`。5xx、超时和无法解析的 200 仍是 `EffectUnknown`。`invoke_tool` 对目录 guest 的 `run` 返回 JSON `42`。没有外部提供者的完成聊天回复。这不替代 §7.2 的篡改 `command_proof`、schema/golden 或 `ROAD-E-001`。
+本段不改变 1A/2A/3A/4。证据 §8：`local-qwen` 的 `EFFECT_UNKNOWN` 是本地 key pool 在转发上游前的模型拒绝，被已经写下的 attempt fence 记成未知效应。闭合的发现白名单现在在写 fence 之前返回 `NOT_SUPPORTED`。完成的 HTTP 400/404/413/422 重放为 `provider call failed`。5xx、超时和无法解析的 200 仍是 `EffectUnknown`。`invoke_tool` 对目录 guest 的 `run` 返回 JSON `42`。没有外部提供者的完成聊天回复。这不替代 §7.2 的字段逐项篡改、schema/golden 或 `ROAD-E-001`。§9 接上了单字节 `command_proof` 签名拒绝。
+
+### 7.7 `W82-R5` 单字节证明篡改与 Windows 清单路径（2026-11-30）
+
+本段不改变 1A/2A/3A/4。PR #63 在 `37e9048269e5371f4058b1cfbad725e74ead03d1` 上，Windows 的工作区测试与 daemon feature 测试都因为清单样例 `/tmp/tool.wasm` 在 Windows 上不是绝对路径而失败。修复只让测试样例使用当前平台的绝对路径。证据 §9：macOS 上该单测通过；live mint 的签名首字节翻转返回 `Blob capability authority failed`；正确证明的 mint/read/release 随后仍成功。`llm_chat` 仍没有外部提供者的完成回复。schema/golden 与 `ROAD-E-001` 没有复跑。
 
 ---
 

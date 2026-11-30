@@ -658,14 +658,25 @@ mod tests {
 
     #[test]
     fn manifest_requires_absolute_artifact_and_nonzero_epoch() {
-        let manifest = "\
+        // `/tmp/tool.wasm` is absolute on Unix and relative on Windows.
+        // The parser must accept a path that `Path::is_absolute` accepts here.
+        let artifact = if cfg!(windows) {
+            r"C:\nlos\tool.wasm"
+        } else {
+            "/tmp/tool.wasm"
+        };
+        let manifest = format!(
+            "\
 registration 00112233445566778899aabbccddeeff 0102030405060708090a0b0c0d0e0f10 3
-artifact /tmp/tool.wasm
+artifact {artifact}
 tool echo run 2 5
-";
-        let parsed = parse_tool_registry_manifest(manifest).expect("manifest");
+"
+        );
+        let parsed = parse_tool_registry_manifest(&manifest).expect("manifest");
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].tools.len(), 1);
+        assert!(parsed[0].artifact.is_absolute());
+        assert_eq!(parsed[0].artifact, std::path::Path::new(artifact));
         assert!(parse_tool_registry_manifest("tool echo run 0 1\n").is_err());
         assert!(
             parse_tool_registry_manifest(
