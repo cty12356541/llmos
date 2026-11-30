@@ -114,8 +114,8 @@ use nlos_commit_coordinator::{
     TaskAuthorityCommitRecoveryWorker,
 };
 use nlos_driver_llm_http::llm_gateway::{
-    Gateway, GatewayConfig, GatewayError, GatewayLimits, ModelAccounting, ModelPrice,
-    PriceRegistry, SERVICE_NAME as LLM_GATEWAY_SERVICE,
+    ChildSessionBinding, Gateway, GatewayConfig, GatewayError, GatewayLimits, ModelAccounting,
+    ModelPrice, PriceRegistry, SERVICE_NAME as LLM_GATEWAY_SERVICE,
 };
 use nlos_driver_llm_http::{
     DirectKeyPoolConfig, DirectKeyPoolScheduler, DirectKeySlotConfig, KeySelectionStrategy,
@@ -163,7 +163,7 @@ use nlos_task::{SqliteTaskAuthority, TASK_PROFILE_10K, TaskStoreError};
 use nlos_topic::{TopicAuthority, TopicAuthorityError};
 use nlos_types::{
     ApplicationId, CapabilityId, Generation, IdempotencyKey, NamespaceId, PrincipalId, ProcessId,
-    WorkspaceId,
+    SessionId, WorkspaceId,
 };
 use nlos_wait::{WaitAuthority, WaitAuthorityError};
 use nlos_wasm_sandbox::tool_service::{SERVICE_NAME as TOOL_SANDBOX_SERVICE, ToolServiceClock};
@@ -537,6 +537,27 @@ pub struct DaemonOptions {
     /// Exact model ids installed in the gateway price table. Empty keeps
     /// `llm_chat` fail-closed.
     pub llm_priced_models: Vec<String>,
+    /// One managed child of the operator, registered before any socket
+    /// request. `attenuate_budget` selectors only look this up. An absent
+    /// value never becomes a child account.
+    pub llm_child_session: Option<LlmChildSessionSpec>,
+}
+
+/// Host-chosen identity of one managed LLM child session.
+///
+/// The principal is always the operator that owns the root account. The
+/// application, process, generation, and session come from this spec, never
+/// from an `attenuate_budget` selector.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LlmChildSessionSpec {
+    /// Application the parent caller must also present.
+    pub application: ApplicationId,
+    /// Process incarnation the child connection presents.
+    pub process: ProcessId,
+    /// Generation of [`Self::process`].
+    pub process_generation: Generation,
+    /// Session id the daemon adopts for that process incarnation.
+    pub session: SessionId,
 }
 
 /// How the daemon obtains the llm enforcement shim.
@@ -587,6 +608,7 @@ impl DaemonOptions {
             provision_service_capabilities: false,
             provision_llm_root_account: false,
             llm_priced_models: Vec::new(),
+            llm_child_session: None,
         }
     }
 
@@ -716,6 +738,14 @@ impl DaemonOptions {
     #[must_use]
     pub fn with_llm_priced_model(mut self, model: impl Into<String>) -> Self {
         self.llm_priced_models.push(model.into());
+        self
+    }
+
+    /// Registers one managed child of the operator before the daemon accepts
+    /// calls. Later wire selectors can name this child. They cannot create it.
+    #[must_use]
+    pub const fn with_llm_child_session(mut self, child: LlmChildSessionSpec) -> Self {
+        self.llm_child_session = Some(child);
         self
     }
 
@@ -1387,6 +1417,9 @@ pub struct SystemControlDaemon {
     pub service_authorizer: Option<Arc<crate::service_auth::AuthorityServiceAuthorizer>>,
     /// Mounted `llm_gateway`. Absent requests fail closed.
     pub llm_gateway_plane: Option<Arc<crate::llm_gateway_control::LlmGatewayControlPlane>>,
+    /// Host-registered managed child of the operator. Wire selectors only
+    /// look this entry up.
+    llm_child_session: Option<LlmChildSessionSpec>,
     /// Mounted `tool_sandbox`. Absent requests fail closed.
     pub tool_sandbox: Option<Arc<crate::tool_sandbox_control::ToolSandboxControl>>,
     /// Mounted `blob_reference`. Absent requests fail closed.
@@ -1497,6 +1530,21 @@ impl SystemControlDaemon {
             })
             .collect::<Vec<_>>()
             .join(",")
+    }
+
+    /// READY-line summary of the host-registered LLM child, or `none`.
+    #[must_use]
+    pub fn llm_child_summary(&self) -> String {
+        let Some(child) = self.llm_child_session else {
+            return "none".to_owned();
+        };
+        format!(
+            "{}:{}:{}:{}",
+            hex(child.application.as_bytes()),
+            hex(child.process.as_bytes()),
+            child.process_generation.get(),
+            hex(child.session.as_bytes())
+        )
     }
 
     /// Copies one host-managed capability into the session slot table.
@@ -2176,6 +2224,7 @@ pub fn assemble(
         directory,
         service_authorizer: mounted.authorizer,
         llm_gateway_plane: mounted.llm,
+        llm_child_session: options.llm_child_session,
         tool_sandbox: mounted.tools,
         blob_reference: mounted.blobs,
         provisioned_service_capabilities,
@@ -3239,6 +3288,19 @@ fn validate_service_mounts(options: &DaemonOptions) -> Result<(), DaemonError> {
             "an llm model price requires a mounted llm gateway".to_owned(),
         ));
     }
+    if options.llm_child_session.is_some() {
+        if matches!(options.llm_gateway, LlmGatewayMode::Disabled) {
+            return Err(DaemonError::ServiceMount(
+                "llm child registration requires a mounted llm gateway".to_owned(),
+            ));
+        }
+        if options.operator_key_file.is_none() || !options.provision_llm_root_account {
+            return Err(DaemonError::ServiceMount(
+                "llm child registration requires an operator key and llm root provisioning"
+                    .to_owned(),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -3319,6 +3381,31 @@ fn llm_root_holder(
     }
 }
 
+fn register_configured_llm_child(
+    plane: &crate::llm_gateway_control::LlmGatewayControlPlane,
+    options: &DaemonOptions,
+    holder: Option<PrincipalId>,
+) -> Result<(), DaemonError> {
+    let Some(child) = options.llm_child_session else {
+        return Ok(());
+    };
+    let holder = holder.ok_or_else(|| {
+        DaemonError::ServiceMount("llm child registration requires an operator root".to_owned())
+    })?;
+    plane.register_child_session(ChildSessionBinding {
+        recipient: RuntimeCaller {
+            principal: holder,
+            application: child.application,
+            process: child.process,
+            process_generation: child.process_generation,
+            session: child.session,
+        },
+        stable_identity: [0; 16],
+        delegated: false,
+    });
+    Ok(())
+}
+
 fn gateway_prices(options: &DaemonOptions) -> Result<PriceRegistry, DaemonError> {
     if options.llm_priced_models.is_empty() {
         return Ok(PriceRegistry::default());
@@ -3385,6 +3472,7 @@ fn mount_v11_services(
         if let Some(holder) = llm_root_holder {
             plane = plane.with_operator_root_provision(holder, BOOTSTRAP_KEY_VALID_UNTIL_MS);
         }
+        register_configured_llm_child(&plane, options, llm_root_holder)?;
         Some(Arc::new(plane))
     };
     let tools = match (

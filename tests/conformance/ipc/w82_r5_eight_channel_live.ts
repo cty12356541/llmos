@@ -5,15 +5,17 @@
  * channel/wait/operation paths still answer. With
  * `--provision-service-capabilities` and `--provision-llm-root`, the operator
  * principal receives purpose-bound session slots and a host-limited LLM root
- * account: query_budget and blob mint/read/release must succeed. llm_chat
- * stays fail-closed on the empty price table. attenuate_budget stays
- * fail-closed because no child session is registered. list_tools is reported
- * as observed; the probe host is not a real wasm runner.
+ * account: query_budget and blob mint/read/release must succeed.
+ * `--llm-model-price local-qwen` must get llm_chat past the empty price
+ * table. `--register-llm-child` is a host registration; attenuate selectors
+ * name that child and the child's query_budget reads the attenuated account.
+ * list_tools runs the in-tree `nlos-wasm-sandbox-host` against a catalog-only
+ * guest. invoke_tool is not called.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,7 +33,6 @@ import {
   SabiServiceError,
   ServiceDirectoryClient,
   ToolSandboxClient,
-  ToolSandboxError,
   WaitClient,
   connectAuthenticatedSession,
 } from "../../../sdk/typescript/src/index.ts";
@@ -39,6 +40,21 @@ import {
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 function filled(byte: number, length = 16): Uint8Array {
   return new Uint8Array(length).fill(byte);
+}
+
+const CHILD_APPLICATION = filled(0x31);
+const CHILD_PROCESS = filled(0x32);
+const CHILD_SESSION = filled(0x33);
+const PARENT_PROCESS = filled(0x34);
+const CATALOG_JSON =
+  '[{"name":"echo","summary":"catalog","effect_class":"READ_ONLY","input_schema_json":"{}"}]';
+
+function hexId(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString("hex");
+}
+
+function childRegistrationFlag(): string {
+  return `${hexId(CHILD_APPLICATION)}:${hexId(CHILD_PROCESS)}:1:${hexId(CHILD_SESSION)}`;
 }
 
 function daemonBinary(): string {
@@ -67,14 +83,57 @@ function ensureDaemonBinary(): string {
   return binary;
 }
 
-function mountLayout(root: string): string[] {
-  const host = join(root, "wasm-host");
-  const artifact = join(root, "tool.wasm");
+function wasmHostBinary(): string {
+  const targetRoot = process.env.CARGO_TARGET_DIR ?? join(ROOT, "target");
+  const name = process.platform === "win32"
+    ? "nlos-wasm-sandbox-host.exe"
+    : "nlos-wasm-sandbox-host";
+  return join(targetRoot, "debug", name);
+}
+
+function ensureWasmHost(): string {
+  const binary = wasmHostBinary();
+  if (!existsSync(binary)) {
+    const build = spawnSync(
+      "cargo",
+      ["build", "-p", "nlos-wasm-sandbox", "--bin", "nlos-wasm-sandbox-host"],
+      { cwd: ROOT, encoding: "utf8", env: process.env },
+    );
+    if (build.status !== 0) {
+      throw new Error(`wasm host build failed: ${build.stderr}`);
+    }
+  }
+  if (!existsSync(binary)) {
+    throw new Error(`wasm host binary missing: ${binary}`);
+  }
+  chmodSync(binary, 0o755);
+  return binary;
+}
+
+function catalogWat(catalog: string): string {
+  const escaped = Buffer.from(catalog, "utf8")
+    .toString("hex")
+    .replace(/../g, (pair) => `\\${pair}`);
+  return [
+    "(module",
+    '  (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))',
+    '  (memory (export "memory") 1)',
+    `  (data (i32.const 32) "${escaped}")`,
+    '  (func (export "__nlos_tool_catalog__") (result i32)',
+    "    (i32.store (i32.const 0) (i32.const 32))",
+    `    (i32.store (i32.const 4) (i32.const ${Buffer.byteLength(catalog)}))`,
+    "    (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 12)))",
+    "    (i32.const 0))",
+    ")",
+    "",
+  ].join("\n");
+}
+
+function mountLayout(root: string, host: string): string[] {
+  const artifact = join(root, "catalog.wat");
   const workspace = join(root, "workspace");
   const manifest = join(root, "tools.manifest");
-  writeFileSync(host, "not-executed");
-  chmodSync(host, 0o755);
-  writeFileSync(artifact, Buffer.from([0x00, 0x61, 0x73, 0x6d]));
+  writeFileSync(artifact, catalogWat(CATALOG_JSON));
   mkdirSync(workspace);
   writeFileSync(join(workspace, "probe.bin"), "probe");
   writeFileSync(
@@ -96,6 +155,10 @@ function mountLayout(root: string): string[] {
     seed,
     "--provision-service-capabilities",
     "--provision-llm-root",
+    "--llm-model-price",
+    "local-qwen",
+    "--register-llm-child",
+    childRegistrationFlag(),
     "--enable-llm-gateway",
     "--wasm-sandbox-host",
     host,
@@ -166,6 +229,7 @@ async function expectServiceError(
 
 async function main(): Promise<void> {
   const binary = ensureDaemonBinary();
+  const host = ensureWasmHost();
   const root = mkdtempSync(join(tmpdir(), "nlos-w82-ts-live-"));
   const auth = join(root, "auth.sock");
   const plain = join(root, "plain.sock");
@@ -181,7 +245,7 @@ async function main(): Promise<void> {
       auth,
       "--plain-socket",
       plain,
-      ...mountLayout(root),
+      ...mountLayout(root, host),
     ],
     { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] },
   );
@@ -191,6 +255,11 @@ async function main(): Promise<void> {
   });
   try {
     const ready = await readReady(daemon);
+    const childIdentity = parseLlmChild(ready.line);
+    assert.equal(
+      `${hexId(childIdentity.application)}:${hexId(childIdentity.process)}:${childIdentity.generation}:${hexId(childIdentity.session)}`,
+      childRegistrationFlag(),
+    );
     const seed = Uint8Array.from(
       Buffer.from(readFileHex(seedPath), "hex"),
     );
@@ -199,6 +268,11 @@ async function main(): Promise<void> {
       auth,
       signer,
       ready.principal,
+      {
+        applicationId: childIdentity.application,
+        processId: PARENT_PROCESS,
+        processGeneration: 1n,
+      },
     );
     try {
       const directory = ServiceDirectoryClient.fromClient(rpc, identity);
@@ -293,30 +367,22 @@ async function main(): Promise<void> {
       );
 
       const budget = await llm.queryBudget(deadline);
-      assert.ok(budget.remaining !== undefined);
-      const chat = await expectServiceError(
-        () =>
-          llm.llmChat(
-            { model: "local-qwen", turns: [{ role: "user", content: "ping" }] },
-            { ...deadline, idempotencyKey },
-          ),
-        LlmGatewayError,
-        SabiErrorCode.NOT_SUPPORTED,
-        "",
-      );
-      assert.equal(chat.includes("no provisioned account"), false);
-      const attenuate = await expectServiceError(
+      assert.equal(budget.remaining?.apiCalls, 10_000n);
+      const childLimit = {
+        apiCalls: 1n,
+        promptTokens: 1n,
+        completionTokens: 1n,
+        totalTokens: 2n,
+        costMicrocredits: 1n,
+      };
+      await expectServiceError(
         () =>
           llm.attenuateBudget(
             {
-              childLimit: {
-                apiCalls: 1n,
-                promptTokens: 1n,
-                completionTokens: 1n,
-                totalTokens: 2n,
-                costMicrocredits: 1n,
-              },
+              childLimit,
               validUntilMs,
+              childProcessId: childIdentity.process,
+              childSessionId: filled(0x99),
             },
             { ...deadline, idempotencyKey: filled(0x45) },
           ),
@@ -324,18 +390,86 @@ async function main(): Promise<void> {
         SabiErrorCode.NOT_FOUND,
         "not registered",
       );
-      let toolList = "ok";
+      const attenuated = await llm.attenuateBudget(
+        {
+          childLimit,
+          validUntilMs,
+          childProcessId: childIdentity.process,
+          childSessionId: childIdentity.session,
+          childPrincipalId: ready.principal,
+        },
+        { ...deadline, idempotencyKey: filled(0x47) },
+      );
+      assert.equal(attenuated.grantedLimit?.apiCalls, 1n);
+      const childLink = await connectAuthenticatedSession(
+        auth,
+        signer,
+        ready.principal,
+        {
+          applicationId: childIdentity.application,
+          processId: childIdentity.process,
+          processGeneration: childIdentity.generation,
+        },
+      );
+      let childRemaining = 0n;
       try {
-        const catalog = await tools.listTools(deadline);
-        toolList = `ok:${catalog.tools.length}`;
+        const childLlm = new LlmGatewayClient(childLink.client, {
+          identity: childLink.identity,
+          capabilityHandles: handles(llmCap),
+        });
+        const childBudget = await childLlm.queryBudget(deadline);
+        assert.equal(childBudget.limit?.apiCalls, 1n);
+        childRemaining = childBudget.remaining?.apiCalls ?? 0n;
+        assert.equal(childRemaining, 1n);
+      } finally {
+        childLink.client.close();
+      }
+      const parentAfter = await llm.queryBudget(deadline);
+      assert.equal(parentAfter.limit?.apiCalls, 10_000n);
+      assert.equal(parentAfter.remaining?.apiCalls, 10_000n);
+      let chat = "ok";
+      try {
+        const result = await llm.llmChat(
+          {
+            model: "local-qwen",
+            turns: [{ role: "user", content: "ping" }],
+            maxOutputTokens: 16,
+          },
+          { ...deadline, idempotencyKey },
+        );
+        chat = `ok:api=${result.usage?.apiCalls ?? 0n}`;
       } catch (error) {
-        if (!(error instanceof ToolSandboxError)) {
+        if (!(error instanceof LlmGatewayError)) {
           throw error;
         }
-        assert.notEqual(error.code, SabiErrorCode.RIGHTS, error.safeMessage);
-        assert.equal(error.safeMessage.includes("binding denied"), false);
-        toolList = describeFailure(error);
+        assert.equal(error.safeMessage.includes("no supported price"), false, error.safeMessage);
+        assert.equal(error.safeMessage.includes("no provisioned account"), false, error.safeMessage);
+        const pastAdmission = [
+          "provider call failed",
+          "provider effect requires reconciliation",
+          "provider usage is unknown",
+          "observed usage exceeds the gateway envelope",
+          "gateway budget exhausted",
+          "gateway quota exhausted",
+        ].some((snippet) => error.safeMessage.includes(snippet));
+        assert.equal(pastAdmission, true, error.safeMessage);
+        chat = describeFailure(error);
       }
+      const catalog = await tools.listTools(deadline);
+      assert.equal(catalog.tools.length, 1);
+      assert.equal(catalog.tools[0]?.name, "echo");
+      const wrongDigest = Uint8Array.from(fileDigest);
+      wrongDigest[0] ^= 0xff;
+      await expectServiceError(
+        () =>
+          blobs.mintReference(
+            { ...mintParams, fileDigestSha256: wrongDigest },
+            { ...deadline, idempotencyKey: filled(0x46) },
+          ),
+        BlobReferenceError,
+        SabiErrorCode.INVALID_ARGUMENT,
+        "differs from its mint-time commitment",
+      );
       const minted = await blobs.mintReference(mintParams, deadline);
       assert.equal(minted.referenceId.byteLength, 16);
       const read = await blobs.readReference(
@@ -349,7 +483,7 @@ async function main(): Promise<void> {
       assert.equal(read.chunk.byteLength, 5);
       await blobs.releaseReference(minted.referenceId, deadline);
       console.log(
-        `[w82-r5-ts-live] PASS offered=${offered.join(",")} query_budget=ok llm_chat=${JSON.stringify(chat)} attenuate=${JSON.stringify(attenuate)} list_tools=${JSON.stringify(toolList)} mint=ok read=ok release=ok`,
+        `[w82-r5-ts-live] PASS offered=${offered.join(",")} query_budget=ok attenuate=ok child_remaining=${childRemaining} parent_remaining=10000 llm_chat=${JSON.stringify(chat)} list_tools=ok:1 invoke_tool=not-run wrong_digest=ok mint=ok read=ok release=ok`,
       );
     } finally {
       rpc.close();
@@ -395,6 +529,37 @@ function parseServiceCaps(line: string): Map<string, ServiceCap> {
     });
   }
   return caps;
+}
+
+interface LlmChildIdentity {
+  application: Uint8Array;
+  process: Uint8Array;
+  generation: bigint;
+  session: Uint8Array;
+}
+
+function parseLlmChild(line: string): LlmChildIdentity {
+  const field = line.split(" ").find((part) => part.startsWith("llm_child="));
+  const value = field?.slice("llm_child=".length) ?? "";
+  const [application, processId, generation, session] = value.split(":");
+  if (
+    application === undefined ||
+    processId === undefined ||
+    generation === undefined ||
+    session === undefined ||
+    !/^[0-9a-f]{32}$/.test(application) ||
+    !/^[0-9a-f]{32}$/.test(processId) ||
+    !/^[0-9a-f]{32}$/.test(session) ||
+    !/^[1-9][0-9]*$/.test(generation)
+  ) {
+    throw new Error(`READY missing llm child: ${line}`);
+  }
+  return {
+    application: Uint8Array.from(Buffer.from(application, "hex")),
+    process: Uint8Array.from(Buffer.from(processId, "hex")),
+    generation: BigInt(generation),
+    session: Uint8Array.from(Buffer.from(session, "hex")),
+  };
 }
 
 function requireCap(caps: Map<string, ServiceCap>, service: string): ServiceCap {

@@ -18,20 +18,24 @@ use nlos_schema::sabi::v1::{
 };
 use nlos_schema::{
     SABI_BLOB_REFERENCE_SCHEMA, SABI_ENVELOPE_SCHEMA, SABI_LLM_GATEWAY_SCHEMA,
-    SABI_SYSTEM_CONTROL_SCHEMA, SABI_TOOL_SANDBOX_SCHEMA, decode_negotiate_service_response,
-    decode_query_budget_result, encode_attenuate_budget_request, encode_negotiate_service_request,
-    encode_query_budget_request, llm_gateway_schema_identity, service_directory_schema_identity,
+    SABI_SYSTEM_CONTROL_SCHEMA, SABI_TOOL_SANDBOX_SCHEMA, decode_attenuate_budget_result,
+    decode_negotiate_service_response, decode_query_budget_result, encode_attenuate_budget_request,
+    encode_negotiate_service_request, encode_query_budget_request, llm_gateway_schema_identity,
+    service_directory_schema_identity,
 };
 use nlos_system_control::control::{ControlCommand, build_request_envelope};
 use nlos_system_control::daemon::{
-    DaemonOptions, SystemControlDaemon, WorkspaceMount, assemble, dispatch_exchange,
+    DaemonOptions, LlmChildSessionSpec, SystemControlDaemon, WorkspaceMount, assemble,
+    dispatch_exchange,
 };
 use nlos_system_control::service_auth::{
     PURPOSE_SERVICE_BLOB_REFERENCE, PURPOSE_SERVICE_LLM_GATEWAY, PURPOSE_SERVICE_TOOL_SANDBOX,
     SERVICE_CAPABILITY_SLOT_BLOB_REFERENCE, SERVICE_CAPABILITY_SLOT_LLM_GATEWAY,
     SERVICE_CAPABILITY_SLOT_TOOL_SANDBOX,
 };
-use nlos_types::{Generation, NamespaceId, PrincipalId, WorkspaceId};
+use nlos_types::{
+    ApplicationId, Generation, NamespaceId, PrincipalId, ProcessId, SessionId, WorkspaceId,
+};
 
 static NEXT_PATH: AtomicU64 = AtomicU64::new(0);
 
@@ -319,12 +323,45 @@ fn write_operator_key(root: &std::path::Path) -> PathBuf {
     path
 }
 
+#[derive(Clone, Copy)]
+struct WireCaller {
+    application: [u8; 16],
+    process: [u8; 16],
+    idempotency: [u8; 16],
+}
+
+fn parent_caller(idempotency: [u8; 16]) -> WireCaller {
+    WireCaller {
+        application: [0x21; 16],
+        process: [0x22; 16],
+        idempotency,
+    }
+}
+
 fn service_envelope(
     principal: PrincipalId,
     method: &str,
     slot: u64,
     generation: u64,
     payload: Vec<u8>,
+) -> Envelope {
+    service_envelope_as(
+        principal,
+        method,
+        slot,
+        generation,
+        payload,
+        parent_caller([0x63; 16]),
+    )
+}
+
+fn service_envelope_as(
+    principal: PrincipalId,
+    method: &str,
+    slot: u64,
+    generation: u64,
+    payload: Vec<u8>,
+    caller: WireCaller,
 ) -> Envelope {
     Envelope {
         schema: Some(SchemaIdentity {
@@ -341,14 +378,14 @@ fn service_envelope(
             SabiRequestContext {
                 caller: Some(CallerIdentity {
                     principal_id: principal.as_bytes().to_vec(),
-                    application_id: vec![0x21; 16],
-                    process_id: vec![0x22; 16],
+                    application_id: caller.application.to_vec(),
+                    process_id: caller.process.to_vec(),
                     process_generation: 1,
                 }),
                 activity_context: Vec::new(),
                 task_execution_binding: None,
                 correlation_id: vec![0x62; 16],
-                idempotency_key: vec![0x63; 16],
+                idempotency_key: caller.idempotency.to_vec(),
                 deadline_monotonic_ns: 0,
                 capability_handles: vec![WireCapabilityHandle { slot, generation }],
                 reservation_handle: None,
@@ -446,6 +483,10 @@ fn query_payload() -> Vec<u8> {
 }
 
 fn attenuate_payload(now: u64) -> Vec<u8> {
+    attenuate_payload_for(now, &[], &[])
+}
+
+fn attenuate_payload_for(now: u64, process: &[u8], session: &[u8]) -> Vec<u8> {
     encode_attenuate_budget_request(&AttenuateBudgetRequest {
         schema: Some(llm_gateway_schema_identity()),
         child_limit: Some(LlmUsageWire {
@@ -456,11 +497,21 @@ fn attenuate_payload(now: u64) -> Vec<u8> {
             cost_microcredits: 1,
         }),
         valid_until_ms: now.saturating_add(60_000),
-        child_process_id: Vec::new(),
-        child_session_id: Vec::new(),
+        child_process_id: process.to_vec(),
+        child_session_id: session.to_vec(),
         child_principal_id: Vec::new(),
     })
     .expect("attenuate payload")
+}
+
+fn usage_api_calls(envelope: &Envelope, field: &str) -> u64 {
+    let budget = decode_query_budget_result(&envelope.payload).expect("query result");
+    let usage = match field {
+        "limit" => budget.limit,
+        "remaining" => budget.remaining,
+        _ => panic!("unknown usage field {field}"),
+    };
+    usage.expect(field).api_calls
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -547,4 +598,151 @@ async fn provisioned_service_slots_authorize_query_budget_without_binding_the_ro
         message.contains("not registered"),
         "attenuate invented a child: {message}"
     );
+}
+
+async fn expect_unregistered(
+    daemon: &SystemControlDaemon,
+    principal: PrincipalId,
+    request: &Envelope,
+) {
+    let response = dispatch_exchange(daemon, Some(principal), request).await;
+    let (observed, message) = failure(&response).expect("unregistered child");
+    assert_eq!(observed, code(SabiErrorCode::NotFound));
+    assert!(message.contains("not registered"), "{message}");
+}
+
+async fn expect_success(
+    daemon: &SystemControlDaemon,
+    principal: PrincipalId,
+    request: &Envelope,
+) -> Envelope {
+    let response = dispatch_exchange(daemon, Some(principal), request).await;
+    assert!(failure(&response).is_none(), "{:?}", failure(&response));
+    response
+}
+
+fn assemble_registered_child(
+    root: &std::path::Path,
+    child_process: [u8; 16],
+    child_session: [u8; 16],
+) -> std::sync::Arc<SystemControlDaemon> {
+    let (host, manifest, key, workspace) = prepare_provisioned_files(root);
+    let options = DaemonOptions::new(root)
+        .with_auth_socket(socket("auth-child"))
+        .with_plain_socket(socket("plain-child"))
+        .with_operator_key_file(&key)
+        .with_provision_service_capabilities()
+        .with_provision_llm_root_account()
+        .with_embedded_llm_gateway()
+        .with_llm_child_session(LlmChildSessionSpec {
+            application: ApplicationId::from_bytes([0x21; 16]),
+            process: ProcessId::from_bytes(child_process),
+            process_generation: Generation::INITIAL,
+            session: SessionId::from_bytes(child_session),
+        })
+        .with_wasm_sandbox_host(&host)
+        .with_tool_registry_manifest(&manifest)
+        .with_workspace(WorkspaceMount {
+            root: workspace,
+            workspace: WorkspaceId::from_bytes([9; 16]),
+            namespace: NamespaceId::from_bytes([8; 16]),
+            revision: Generation::INITIAL,
+        });
+    assemble(options, tokio::runtime::Handle::current())
+        .expect("assemble child daemon")
+        .0
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn registered_child_attenuation_is_visible_to_that_child_only() {
+    let root = TempRoot::new("child");
+    let child_process = [0x23_u8; 16];
+    let child_session = [0x24_u8; 16];
+    let daemon = assemble_registered_child(&root.0, child_process, child_session);
+    let _stop = Stop(std::sync::Arc::clone(&daemon));
+    let now = wall_ms();
+    let holder = assert_delegated_service_capabilities(daemon.as_ref(), now);
+    let llm = daemon
+        .provisioned_service_capabilities
+        .iter()
+        .find(|capability| capability.service == "llm_gateway")
+        .expect("llm capability");
+    let slot = llm.slot;
+    let generation = llm.handle.generation.get();
+    let parent = expect_success(
+        daemon.as_ref(),
+        holder,
+        &service_envelope(holder, "query_budget", slot, generation, query_payload()),
+    )
+    .await;
+    assert_eq!(usage_api_calls(&parent, "remaining"), 10_000);
+    expect_unregistered(
+        daemon.as_ref(),
+        holder,
+        &service_envelope_as(
+            holder,
+            "attenuate_budget",
+            slot,
+            generation,
+            attenuate_payload_for(now, &child_process, &[0x99; 16]),
+            parent_caller([0x65; 16]),
+        ),
+    )
+    .await;
+    expect_unregistered(
+        daemon.as_ref(),
+        holder,
+        &service_envelope(
+            holder,
+            "attenuate_budget",
+            slot,
+            generation,
+            attenuate_payload(now),
+        ),
+    )
+    .await;
+    let granted = expect_success(
+        daemon.as_ref(),
+        holder,
+        &service_envelope_as(
+            holder,
+            "attenuate_budget",
+            slot,
+            generation,
+            attenuate_payload_for(now, &child_process, &child_session),
+            parent_caller([0x64; 16]),
+        ),
+    )
+    .await;
+    let attenuated = decode_attenuate_budget_result(&granted.payload).expect("attenuate result");
+    assert_eq!(attenuated.granted_limit.expect("granted").api_calls, 1);
+    let child = expect_success(
+        daemon.as_ref(),
+        holder,
+        &service_envelope_as(
+            holder,
+            "query_budget",
+            slot,
+            generation,
+            query_payload(),
+            WireCaller {
+                application: [0x21; 16],
+                process: child_process,
+                idempotency: [0x66; 16],
+            },
+        ),
+    )
+    .await;
+    assert_eq!(usage_api_calls(&child, "limit"), 1);
+    assert_eq!(usage_api_calls(&child, "remaining"), 1);
+    let parent_after = expect_success(
+        daemon.as_ref(),
+        holder,
+        &service_envelope(holder, "query_budget", slot, generation, query_payload()),
+    )
+    .await;
+    // Child grants are separate accounts. The parent root stays at its host
+    // limit until the child spends; the child must not see that root.
+    assert_eq!(usage_api_calls(&parent_after, "remaining"), 10_000);
+    assert_eq!(usage_api_calls(&parent_after, "limit"), 10_000);
 }

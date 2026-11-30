@@ -55,6 +55,13 @@
 //!   host-priced model (version 1, 1024 output tokens, 1 microcredit per
 //!   kilotoken). Without it `llm_chat` stays fail-closed on an empty price
 //!   table.
+//! - `--register-llm-child <APP:PROCESS:GENERATION:SESSION>` — optional.
+//!   Registers one managed child of the operator before any request is
+//!   accepted. `APP`, `PROCESS`, and `SESSION` are 32 hex characters and
+//!   must be non-zero. `GENERATION` is a positive decimal integer. Requires
+//!   `--provision-llm-root`. The `READY` line reports the same identity in
+//!   `llm_child`. Wire selectors that do not match this identity do not
+//!   create a child.
 //!
 //! # Output and exit contract
 //!
@@ -86,6 +93,7 @@ use nlos_system_control::daemon::{
 const USAGE: &str = "usage: system-control-daemon --root <DIR> \
 [--auth-socket <PATH>] [--plain-socket <PATH>] [--identity-key-file <PATH>] [--operator-key-file <PATH>] \
 [--provision-service-capabilities] [--provision-llm-root] [--llm-model-price <MODEL>] \
+[--register-llm-child <APP:PROCESS:GENERATION:SESSION>] \
 [--enable-llm-gateway] [--llm-keypool-config <PATH>] \
 [--wasm-sandbox-host <PATH>] [--tool-registry-manifest <PATH>] \
 [--workspace-root <PATH>] [--workspace-id <HEX32>] [--workspace-namespace <HEX32>] [--workspace-revision <N>]";
@@ -113,6 +121,7 @@ fn parsed_arguments() -> Result<ParsedArguments, ParseFailure> {
     let mut provision_service_capabilities = false;
     let mut provision_llm_root = false;
     let mut llm_priced_models: Vec<String> = Vec::new();
+    let mut llm_child_session: Option<nlos_system_control::daemon::LlmChildSessionSpec> = None;
     let mut enable_llm_gateway = false;
     let mut llm_keypool_config: Option<PathBuf> = None;
     let mut wasm_sandbox_host: Option<PathBuf> = None;
@@ -137,6 +146,14 @@ fn parsed_arguments() -> Result<ParsedArguments, ParseFailure> {
             "--provision-service-capabilities" => provision_service_capabilities = true,
             "--provision-llm-root" => provision_llm_root = true,
             "--llm-model-price" => llm_priced_models.push(value()?),
+            "--register-llm-child" => {
+                if llm_child_session.is_some() {
+                    return Err(ParseFailure::Error(
+                        "llm child session is already registered",
+                    ));
+                }
+                llm_child_session = Some(parse_llm_child(&value()?)?);
+            }
             "--enable-llm-gateway" => enable_llm_gateway = true,
             "--llm-keypool-config" => llm_keypool_config = Some(PathBuf::from(value()?)),
             "--wasm-sandbox-host" => wasm_sandbox_host = Some(PathBuf::from(value()?)),
@@ -196,6 +213,9 @@ fn parsed_arguments() -> Result<ParsedArguments, ParseFailure> {
     for model in llm_priced_models {
         options = options.with_llm_priced_model(model);
     }
+    if let Some(child) = llm_child_session {
+        options = options.with_llm_child_session(child);
+    }
     if enable_llm_gateway {
         options = options.with_llm_gateway_discover(llm_keypool_config);
     }
@@ -230,30 +250,74 @@ fn parsed_arguments() -> Result<ParsedArguments, ParseFailure> {
 
 #[cfg(feature = "daemon")]
 fn decode_hex16(text: &str) -> Result<[u8; 16], ParseFailure> {
+    decode_hex_id(text, "workspace id and namespace must be 32 hex characters")
+}
+
+#[cfg(feature = "daemon")]
+fn parse_llm_child(
+    text: &str,
+) -> Result<nlos_system_control::daemon::LlmChildSessionSpec, ParseFailure> {
+    let mut parts = text.split(':');
+    let Some(application) = parts.next() else {
+        return Err(ParseFailure::Error("llm child session flag is malformed"));
+    };
+    let Some(process) = parts.next() else {
+        return Err(ParseFailure::Error("llm child session flag is malformed"));
+    };
+    let Some(generation) = parts.next() else {
+        return Err(ParseFailure::Error("llm child session flag is malformed"));
+    };
+    let Some(session) = parts.next() else {
+        return Err(ParseFailure::Error("llm child session flag is malformed"));
+    };
+    if parts.next().is_some() {
+        return Err(ParseFailure::Error("llm child session flag is malformed"));
+    }
+    let application = decode_hex_id(application, "llm child id must be 32 hex characters")?;
+    let process = decode_hex_id(process, "llm child id must be 32 hex characters")?;
+    let session = decode_hex_id(session, "llm child id must be 32 hex characters")?;
+    if application == [0; 16] || process == [0; 16] || session == [0; 16] {
+        return Err(ParseFailure::Error(
+            "llm child application, process, and session must be non-zero",
+        ));
+    }
+    let generation = generation
+        .parse::<u64>()
+        .ok()
+        .and_then(std::num::NonZeroU64::new)
+        .ok_or(ParseFailure::Error(
+            "llm child generation must be a positive integer",
+        ))?;
+    Ok(nlos_system_control::daemon::LlmChildSessionSpec {
+        application: nlos_types::ApplicationId::from_bytes(application),
+        process: nlos_types::ProcessId::from_bytes(process),
+        process_generation: nlos_types::Generation::new(generation),
+        session: nlos_types::SessionId::from_bytes(session),
+    })
+}
+
+#[cfg(feature = "daemon")]
+fn decode_hex_id(text: &str, error: &'static str) -> Result<[u8; 16], ParseFailure> {
     let bytes = text.as_bytes();
     if bytes.len() != 32 {
-        return Err(ParseFailure::Error(
-            "workspace id and namespace must be 32 hex characters",
-        ));
+        return Err(ParseFailure::Error(error));
     }
     let mut decoded = [0_u8; 16];
     for (index, byte) in decoded.iter_mut().enumerate() {
-        let high = hex_nibble(bytes[index * 2])?;
-        let low = hex_nibble(bytes[index * 2 + 1])?;
+        let high = hex_nibble(bytes[index * 2], error)?;
+        let low = hex_nibble(bytes[index * 2 + 1], error)?;
         *byte = (high << 4) | low;
     }
     Ok(decoded)
 }
 
 #[cfg(feature = "daemon")]
-fn hex_nibble(byte: u8) -> Result<u8, ParseFailure> {
+fn hex_nibble(byte: u8, error: &'static str) -> Result<u8, ParseFailure> {
     match byte {
         b'0'..=b'9' => Ok(byte - b'0'),
         b'a'..=b'f' => Ok(byte - b'a' + 10),
         b'A'..=b'F' => Ok(byte - b'A' + 10),
-        _ => Err(ParseFailure::Error(
-            "workspace id and namespace must be 32 hex characters",
-        )),
+        _ => Err(ParseFailure::Error(error)),
     }
 }
 
@@ -312,7 +376,7 @@ async fn main() -> ExitCode {
         }
     };
     println!(
-        "READY service=system_control root={} auth_socket={} plain_socket={} principal={} operator_root_receipt={} service_caps={}",
+        "READY service=system_control root={} auth_socket={} plain_socket={} principal={} operator_root_receipt={} service_caps={} llm_child={}",
         daemon.root.display(),
         daemon.auth_socket_path.display(),
         daemon.plain_socket_path.display(),
@@ -325,6 +389,7 @@ async fn main() -> ExitCode {
             |issuance| { hex(issuance.receipt.receipt_id.as_bytes()) }
         ),
         daemon.service_capability_summary(),
+        daemon.llm_child_summary(),
     );
 
     let stop = Arc::new(AtomicBool::new(false));

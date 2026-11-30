@@ -3,7 +3,7 @@
 - **证据 ID**：`w82-r5-eight-channel-mount-20261130`
 - **任务 / 波次 / 车道**：`W82-R5-INT-E2E` 与随后的宿主预置修复 / Wave `W82-R5`（集成分支 `feat/w82-wave5-eight-channel-mount`，Stage 3 基线 `bd411c1c419ad08488cd6fb6d9b12570734ae41f`，Stage 3 集成尖 `eb0dbf8cf922b4a6cfb51dbf112933c9fcf2146d`）
 - **日期**：`2026-11-30`
-- **保障等级与状态**：`H4`（单机 macOS arm64 真实 `system-control-daemon` + Python/TypeScript 客户端）。§4 是 Stage 3 的失败闭合。§6 在同一类 socket 上，用宿主签发的 purpose-bound 槽闭合了 `query_budget` 与带证明的 blob mint/read/release。`llm_chat`、无子会话的 `attenuate_budget` 和假 wasm host 的 `list_tools` 仍失败闭合。
+- **保障等级与状态**：`H4`（单机 macOS arm64 真实 `system-control-daemon` + Python/TypeScript 客户端）。§4 是 Stage 3 的失败闭合。§6 是价格表为空、host 文件为 `not-executed` 时的预置记录。§7 是当前 live 矩阵：`--llm-model-price local-qwen` 让 `llm_chat` 越过价格表并停在 `EFFECT_UNKNOWN`；`--register-llm-child` 让匹配选择器的 `attenuate_budget` 成功，子会话 `query_budget` 读到衰减账户；真实 `nlos-wasm-sandbox-host` 上 `list_tools` 返回一条 `echo`。`invoke_tool` 没有调用。错文件摘要的 mint 为 `INVALID_ARGUMENT`。
 - **依据**：[ADR-0028](../../management/adrs/0028-w82-int-service-authorization-and-wire-binding.md)（§6 满足本车道的晋升条件，状态为 `VERIFIED`；§7.2 的 schema/golden、`ROAD-E-001`、三平台与 `invoke_tool` 成功路径仍未跑）
 
 ---
@@ -115,3 +115,57 @@ TypeScript live 原文：
 | blob mint / read / release | 通过 | `probe.bin` 5 字节，`max_chunk_bytes=64`，`valid_until` 为当前时间加 60 秒；read 返回 5 字节后 release |
 
 `cargo fmt --all -- --check` 退出 0。未跑、因此不计入本晋升：`nlos-system-control` lib、`nlos-driver-llm-http`、带 `--llm-model-price` 的真实 `llm_chat`、已注册 child 的 `attenuate_budget`、`invoke_tool`、篡改 `command_proof` 的负例、schema/golden、`ROAD-E-001`、Linux/Windows。`H8 = 0`。`NLOS_DOGFOOD_EXPECT_FULL=1` 没有跑。
+
+本节矩阵对应价格表为空、host 文件内容为 `not-executed`。当前 live 矩阵见 §7。
+
+## 7. 价格、宿主 child 与真实 wasm host（同日，真实 socket）
+
+§6 的两项预置开关保持打开。本轮再加三项宿主配置。wire 不能登记 child，`purpose_digest = None` 的根仍然不能授权三新服务。
+
+| 开关 | 作用 |
+|---|---|
+| `--llm-model-price local-qwen` | 装入版本 1、`max_output_tokens = 1024`、`NoReasoning`、双向 1 microcredit/ktoken 的价格。探针请求 `maxOutputTokens = 16`。报价要求 `1..=1024`，传 0 会在价格查找之后变成 `invalid gateway request` |
+| `--register-llm-child <APP>:<PROCESS>:<GENERATION>:<SESSION>` | daemon 启动时把该身份登记为 operator 的受管子会话。选择器只查找。父进程 id 与子进程 id 不同，避免合成同一个 runtime caller。`READY` 追加 `llm_child=app:process:generation:session`，未登记时为 `none` |
+| `--wasm-sandbox-host` | 指向本树 `nlos-wasm-sandbox-host`（`cargo build -p nlos-wasm-sandbox --bin nlos-wasm-sandbox-host`，模式 `0755`）。清单工件是只导出 `__nlos_tool_catalog__` 的 WAT，目录项为 `echo` / `READ_ONLY`。`invoke_tool` 不调用：清单里的 `run` 入口没有可执行包 |
+
+父账户在衰减之后 `query_budget` 仍是 limit 与 remaining 的 `api_calls = 10000`。子授权是独立账户；父查询只扣聊天报价的 pending 与已结算消耗，不扣尚未消费的子限额。子查询看到的 limit 与 remaining 都是 `1`。错会话和空选择器仍是 `NOT_FOUND`，detail 含 `not registered`。
+
+错文件摘要：把 `sha256("probe")` 的首字节翻转后 mint，返回 `INVALID_ARGUMENT`（2），detail 含 `differs from its mint-time commitment`。随后用正确摘要的 mint/read/release 仍成功。这不是篡改 `command_proof` 的负例。
+
+本轮命令（`CARGO_TARGET_DIR` 为集成树 `target/`，TypeScript 用主检出 `node_modules/.bin/tsx`）：
+
+| 命令 | 退出码 | 结果 |
+|---|---:|---|
+| `cargo fmt --all -- --check` | 0 | 零差异 |
+| `cargo clippy -p nlos-system-control --features daemon --all-targets -- -D warnings` | 0 | 零警告 |
+| `cargo test -p nlos-system-control --features daemon --test daemon_eight_channel_mount -- --test-threads=8` | 0 | `4 passed`（含已登记 child 只对该 child 可见，以及未登记 child 仍 `NOT_FOUND`） |
+| `tsx tests/conformance/ipc/w82_r5_eight_channel_live.ts` | 0 | 见下方原文 |
+| `.venv/bin/python tests/conformance/ipc/sabi_v1_1_python.py` | 0 | `ALL 7/7 SABI v1.1 CONFORMANCE CASES PASSED` |
+| `.venv/bin/python -m pytest tests/conformance/ipc/dogfood_qq_agent_v1_1.py::test_qq_agent_v1_1_dual_process_dogfood_e2e -q --tb=short` | 0 | `1 passed`。断言 mint id 16 字节、read 5 字节、`released is True`、`query_remaining_api_calls == 10000`。dogfood 仍用假 host，不调用 `list_tools`、`llm_chat` 或 `attenuate_budget` |
+
+本轮没有复跑 `tsx tests/conformance/ipc/sabi_v1_1_typescript.ts`。§6 的 `12/12` 不计入这次命令。
+
+TypeScript live 原文：
+
+```text
+[w82-r5-ts-live] PASS offered=system_control,channel,wait_control,operation_control,service_directory,llm_gateway,tool_sandbox,blob_reference query_budget=ok attenuate=ok child_remaining=1 parent_remaining=10000 llm_chat="19:provider effect requires reconciliation" list_tools=ok:1 invoke_tool=not-run wrong_digest=ok mint=ok read=ok release=ok
+```
+
+方法矩阵（预置开关、`--llm-model-price local-qwen`、宿主登记 child、真实 wasm host）：
+
+| 方法 | 结果 | 观察 |
+|---|---|---|
+| 八个 `negotiate`、`list_waits`、未知 operation `query` | 通过 | 冻结通道仍可调用；`list_waits` 为空；operation 为 `NOT_FOUND` |
+| 无 signer 的 mint | 客户端拒绝 | `MISSING_COMMAND_PROOF` |
+| 有证明但 `capability_handles` 为空的 mint | `RIGHTS` | `command proof source is not a resolved session capability` |
+| 父 `query_budget` | 通过 | remaining `api_calls = 10000`；衰减之后 limit 与 remaining 仍是 `10000` |
+| 错会话或空选择器的 `attenuate_budget` | `NOT_FOUND` | `not registered`；没有从线上选择器造 child |
+| 匹配宿主登记 process 与 session 的 `attenuate_budget` | 通过 | `granted_limit.api_calls = 1` |
+| 子会话 `query_budget` | 通过 | limit 与 remaining 的 `api_calls` 都是 `1` |
+| `llm_chat` `local-qwen` | `EFFECT_UNKNOWN`（19） | `provider effect requires reconciliation`。输出里没有 `no supported price`，也没有 `no provisioned account`。价格与根账户已经通过；提供者调用留下未知效应。没有完成的聊天回复 |
+| `list_tools` | 通过 | 恰好 1 个工具，名为 `echo` |
+| `invoke_tool` | 未调用 | 没有可执行工具包，不把目录成功写成调用成功 |
+| 错文件摘要 mint | `INVALID_ARGUMENT` | `differs from its mint-time commitment` |
+| 正确摘要的 blob mint / read / release | 通过 | read 返回 5 字节 |
+
+未跑：`nlos-system-control` lib、`nlos-driver-llm-http`、TypeScript `12/12` 复跑、`invoke_tool`、篡改 `command_proof`、schema/golden、`ROAD-E-001`、Linux/Windows、`NLOS_DOGFOOD_EXPECT_FULL`。`H8 = 0`。台账计数不改。
