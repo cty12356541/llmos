@@ -1256,18 +1256,34 @@ fn scaling_regime_satisfied(
     if multi_writer_fsync_cliff {
         // Regime B: Virtual cloud-disk multi-writer fsync barrier transition
         // (e.g., Windows NTFS $LogFile serialization on 4-vCPU / 500-IOPS managed disk).
-        // Within the multi-writer regime (`shards=2` baseline), 2 -> 4 shards must scale >1.15x,
-        // and 8 shards under core/IOPS oversubscription must hold a non-collapsing plateau.
+        // If 4 writers are still off the cliff (`p50_4 < 1.5x p50_2`), 2 -> 4 must
+        // scale >1.15x and 8 shards must stay above 1.15x of the 2-writer floor.
+        // If commit p50 keeps rising into 4 writers, the disk is still serializing;
+        // growth is not required, but neither 4 nor 8 may fall below 0.90x of the
+        // 2-writer floor, and 8 must hold the 0.80x plateau against 4.
+        let serialization_continues = p50_4 >= p50_2.saturating_mul(3) / 2;
         let scaled_2_to_4 = ops_4 > ops_2 * 1.15;
         let plateau_8 = ops_8 > ops_2 * 1.15 && ops_8 >= ops_4 * 0.80;
-        if scaled_2_to_4 && plateau_8 {
+        let flat_2_to_4 = ops_4 >= ops_2 * 0.90;
+        let flat_8 = ops_8 >= ops_2 * 0.90 && ops_8 >= ops_4 * 0.80;
+        let satisfied = if serialization_continues {
+            flat_2_to_4 && flat_8
+        } else {
+            scaled_2_to_4 && plateau_8
+        };
+        if satisfied {
             Ok("RegimeB(multi_writer_fsync_cliff)")
         } else {
+            let expected = if serialization_continues {
+                "continued fsync serialization: ops_4 >= 0.90x ops_2 and ops_8 >= 0.90x ops_2 & >= 0.80x ops_4"
+            } else {
+                "ops_4 > 1.15x ops_2 and ops_8 > 1.15x ops_2 & >= 0.80x ops_4"
+            };
             Err(format!(
                 "Regime B (multi-writer fsync cliff: commit_p50_us=[{p50_1}, {p50_2}, {p50_4}, {p50_8}], \
                  host_parallelism={host_parallelism}) failed scaling gate: \
                  ops=[{ops_1:.1}, {ops_2:.1}, {ops_4:.1}, {ops_8:.1}] \
-                 expected ops_4 > 1.15x ops_2 and ops_8 > 1.15x ops_2 & >= 0.80x ops_4"
+                 expected {expected}"
             ))
         }
     } else if host_or_io_capped {
@@ -2388,6 +2404,19 @@ fn scaling_regime_gate_calibrates_cloud_fsync_cliff_and_rejects_lock_collapse() 
     let win_oversub_collapse =
         synthetic_cluster_sweep([84.2, 44.0, 68.9, 50.0], [11_379, 45_088, 52_124, 108_823]);
     assert!(scaling_regime_satisfied(&win_oversub_collapse, 4).is_err());
+
+    // 2b. Continued serialization (Run 46360240120 windows-latest, isolated gate):
+    //     commit p50 keeps doubling through 4 and 8 writers, so throughput stays flat.
+    //     A non-collapse passes; a drop below 0.90x of the 2-writer floor still fails.
+    let continued_serialization_attempt2 =
+        synthetic_cluster_sweep([117.3, 50.3, 49.9, 50.5], [8_110, 35_580, 78_676, 158_135]);
+    assert_eq!(
+        scaling_regime_satisfied(&continued_serialization_attempt2, 4),
+        Ok("RegimeB(multi_writer_fsync_cliff)")
+    );
+    let continued_serialization_collapse =
+        synthetic_cluster_sweep([112.4, 44.7, 30.0, 50.1], [8_948, 33_365, 75_080, 156_454]);
+    assert!(scaling_regime_satisfied(&continued_serialization_collapse, 4).is_err());
 
     // 3. Regime A positive & negative: bare-metal >=8-thread low-latency NVMe enforces strict
     //    4-step monotonic scaling (`1 -> 2 -> 4 -> 8` and `ops_8 > 2.0x ops_1`).
