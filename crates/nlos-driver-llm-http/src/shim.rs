@@ -550,6 +550,21 @@ impl LlmEnforcementShim {
         })
     }
 
+    /// Reports whether a priced model is on a closed discovered allowlist.
+    ///
+    /// An empty or non-exhaustive list does not reject: direct environment
+    /// endpoints name a default model, and an open key-pool group accepts
+    /// models that are absent from the flattened union.
+    pub(crate) fn offers_model(&self, model: &str) -> bool {
+        let ShimBackend::LocalGateway(config) = &self.backend else {
+            return true;
+        };
+        if !config.model_allowlist_exhaustive {
+            return true;
+        }
+        crate::keypool::model_on_allowlist(&config.allowed_models, model)
+    }
+
     pub(crate) fn contains_provider_credential(&self, text: &str) -> bool {
         match &self.backend {
             ShimBackend::LocalGateway(config) => {

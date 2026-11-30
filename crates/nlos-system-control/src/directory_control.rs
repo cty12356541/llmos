@@ -15,17 +15,21 @@
 
 use std::path::Path;
 
+use nlos_capability::blob_reference::BLOB_REFERENCE_SERVICE;
+use nlos_driver_llm_http::llm_gateway::SERVICE_NAME as LLM_GATEWAY_SERVICE;
 use nlos_schema::sabi::v1::{
     Envelope, RetryDirective, SabiErrorCode, SabiFailure, SabiResponseContext, ServiceCandidate,
     ServiceVersion, envelope,
 };
 use nlos_schema::{
-    MethodSemantics, REQUEST_ID_BYTES, SABI_CHANNEL_CONTROL_SCHEMA, SABI_OPERATION_CONTROL_SCHEMA,
-    SABI_SERVICE_DIRECTORY_SCHEMA, SABI_SYSTEM_CONTROL_SCHEMA, SABI_WAIT_CONTROL_SCHEMA,
+    MethodSemantics, REQUEST_ID_BYTES, SABI_BLOB_REFERENCE_SCHEMA, SABI_CHANNEL_CONTROL_SCHEMA,
+    SABI_LLM_GATEWAY_SCHEMA, SABI_OPERATION_CONTROL_SCHEMA, SABI_SERVICE_DIRECTORY_SCHEMA,
+    SABI_SYSTEM_CONTROL_SCHEMA, SABI_TOOL_SANDBOX_SCHEMA, SABI_WAIT_CONTROL_SCHEMA,
     decode_negotiate_service_request, encode_negotiate_service_response,
     validate_sabi_request_context,
 };
 use nlos_service_directory::{RegistrationError, ServiceRegistration, SnapshotDirectory};
+use nlos_wasm_sandbox::tool_service::SERVICE_NAME as TOOL_SANDBOX_SERVICE;
 use sha2::{Digest, Sha256};
 
 use crate::SYSTEM_CONTROL_SERVICE;
@@ -111,6 +115,77 @@ pub fn daemon_registrations(
                         schema_name: schema_name.to_owned(),
                         major,
                         minor,
+                    }),
+                    feature_ids: Vec::new(),
+                    transport_kinds: vec![kind.into()],
+                },
+                endpoint: nlos_schema::sabi::v1::LocalEndpoint {
+                    kind: kind.into(),
+                    address: endpoint.to_string_lossy().into_owned(),
+                },
+            });
+        }
+    }
+    Ok(registrations)
+}
+
+/// Which ADR-0028 v1.1 services the daemon actually mounted.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct V11DirectoryMounts {
+    /// `llm_gateway` is configured.
+    pub llm_gateway: bool,
+    /// `tool_sandbox` is configured.
+    pub tool_sandbox: bool,
+    /// `blob_reference` is configured.
+    pub blob_reference: bool,
+}
+
+/// Extends [`daemon_registrations`] with the v1.1 services that are mounted.
+///
+/// Unconfigured services are omitted, so negotiation fails closed for them.
+///
+/// # Errors
+///
+/// Returns [`RegistrationError`] when the snapshot validation rejects a
+/// registration.
+pub fn daemon_registrations_with_mounts(
+    auth_endpoint: &Path,
+    plain_endpoint: &Path,
+    mounts: V11DirectoryMounts,
+) -> Result<Vec<ServiceRegistration>, RegistrationError> {
+    let mut registrations = daemon_registrations(auth_endpoint, plain_endpoint)?;
+    let extras = [
+        (
+            mounts.llm_gateway,
+            LLM_GATEWAY_SERVICE,
+            SABI_LLM_GATEWAY_SCHEMA,
+        ),
+        (
+            mounts.tool_sandbox,
+            TOOL_SANDBOX_SERVICE,
+            SABI_TOOL_SANDBOX_SCHEMA,
+        ),
+        (
+            mounts.blob_reference,
+            BLOB_REFERENCE_SERVICE,
+            SABI_BLOB_REFERENCE_SCHEMA,
+        ),
+    ];
+    for (enabled, service, schema_name) in extras {
+        if !enabled {
+            continue;
+        }
+        for (role, endpoint) in [("auth", auth_endpoint), ("plain", plain_endpoint)] {
+            let kind = endpoint_kind();
+            registrations.push(ServiceRegistration {
+                candidate: ServiceCandidate {
+                    binding_id: binding_id(service, role),
+                    generation: 1,
+                    service: service.to_owned(),
+                    version: Some(ServiceVersion {
+                        schema_name: schema_name.to_owned(),
+                        major: 1,
+                        minor: 0,
                     }),
                     feature_ids: Vec::new(),
                     transport_kinds: vec![kind.into()],

@@ -237,6 +237,7 @@ fn glm_keypool_v2_config_derivation_and_credential_redaction() {
         ]
     );
     assert_eq!(parsed.configured_key_slots, 3);
+    assert!(parsed.model_allowlist_exhaustive);
 
     for (raw_cfg, override_model, expected_model) in [
         (
@@ -277,6 +278,12 @@ fn glm_keypool_v2_config_derivation_and_credential_redaction() {
     )
     .expect("parse generic upstream config");
     assert_eq!(generic_cfg.listen_host, "127.0.0.1");
+    assert!(!generic_cfg.model_allowlist_exhaustive);
+    let open_group = r#"{"allowModels":["glm-5.3"],"groups":[{"name":"open"}]}"#;
+    let open_group =
+        parse_glm_keypool_config_json(open_group, None, KeyPoolDiscoverySource::UserHomeDefault)
+            .expect("parse open group");
+    assert!(!open_group.model_allowlist_exhaustive);
     assert_eq!(generic_cfg.openai_base_url, "http://127.0.0.1:19000/v1");
     assert_eq!(generic_cfg.default_model, "custom-reasoner-v1");
     assert_eq!(generic_cfg.fast_intent_model, "custom-reasoner-v1");

@@ -246,6 +246,9 @@ pub enum GatewayError {
     IncompatibleSchema,
     UnsupportedMethod,
     UnsupportedModel,
+    /// The host price table lists the model, but every discovered provider
+    /// group rejects it. No prepare record or attempt fence is written.
+    ProviderModelUnavailable,
     UnsupportedBinding,
     FrameTooLarge,
     Arithmetic,
@@ -269,6 +272,7 @@ impl fmt::Display for GatewayError {
             Self::IncompatibleSchema => "incompatible gateway schema",
             Self::UnsupportedMethod => "gateway method is unsupported",
             Self::UnsupportedModel => "gateway model has no supported price",
+            Self::ProviderModelUnavailable => "provider does not offer this model",
             Self::UnsupportedBinding => "gateway execution binding is unsupported",
             Self::FrameTooLarge => "gateway payload exceeds 65536 bytes",
             Self::Arithmetic => "gateway usage cannot be represented",
@@ -1083,6 +1087,9 @@ impl Gateway {
             return Err(GatewayError::UnsupportedModel);
         }
         let price = self.config.prices.get(&request.model)?;
+        if !self.config.shim.offers_model(&request.model) {
+            return Err(GatewayError::ProviderModelUnavailable);
+        }
         let quote = price.quote(
             request.turns.iter().map(|item| item.content.len()),
             request.max_output_tokens,
@@ -1197,14 +1204,9 @@ impl Gateway {
         let response = match response {
             Ok(response) => response,
             Err(error) => {
-                let stop = match error {
-                    LlmDriverError::HttpTimeout { .. } | LlmDriverError::HttpTransport(_) => {
-                        Stop::Transport
-                    }
-                    _ => Stop::Provider,
-                };
-                self.stop_chat(scope, stop, attempts, None, plan.operation)?;
-                return Err(if attempts == 0 {
+                let (stop, recorded_attempts) = dispatch_stop(&error, attempts);
+                self.stop_chat(scope, stop, recorded_attempts, None, plan.operation)?;
+                return Err(if recorded_attempts == 0 {
                     GatewayError::ProviderFailure
                 } else {
                     GatewayError::EffectUnknown(plan.operation)
@@ -1493,10 +1495,19 @@ fn attenuation_reply(
     provision: &Provision,
     account: GatewayAccountBinding,
 ) -> Result<AttenuationReply, GatewayError> {
+    let child_binding_digest = {
+        let mut sha = Sha256::new();
+        sha.update(b"nlos/llm-gateway/child-binding/v1");
+        sha.update(provision.identity);
+        sha.update(account.account_id().as_bytes());
+        sha.finalize().to_vec()
+    };
     let result = AttenuateBudgetResult {
         schema: Some(llm_gateway_schema_identity()),
         granted_limit: Some(provision.limits.wire()),
         valid_until_ms: account.valid_until_ms(),
+        child_account_id: account.account_id().as_bytes().to_vec(),
+        child_binding_digest,
     };
     let receipt = ReceiptId::from_bytes(
         derive_idempotency_key(
@@ -1510,6 +1521,32 @@ fn attenuation_reply(
         result,
         child: ChildBudgetBinding { account, receipt },
     })
+}
+
+fn completed_client_rejection(error: &LlmDriverError) -> bool {
+    matches!(
+        error,
+        LlmDriverError::UpstreamHttpStatus { status_code, .. }
+            if matches!(*status_code, 400 | 404 | 413 | 422)
+    )
+}
+
+/// Maps a finished dispatch error onto a journal stop.
+///
+/// A completed HTTP 4xx is a known rejection. Recording zero ambiguous
+/// attempts keeps replay at `ProviderFailure` instead of `EffectUnknown`.
+/// The chat's durable fence count is left unchanged.
+fn dispatch_stop(error: &LlmDriverError, attempts: u8) -> (Stop, u8) {
+    let stop = match error {
+        LlmDriverError::HttpTimeout { .. } | LlmDriverError::HttpTransport(_) => Stop::Transport,
+        _ => Stop::Provider,
+    };
+    let recorded_attempts = if completed_client_rejection(error) {
+        0
+    } else {
+        attempts
+    };
+    (stop, recorded_attempts)
 }
 
 fn provider_request(request: &LlmChatRequest) -> Result<ProviderRequest, GatewayError> {

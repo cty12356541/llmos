@@ -1,5 +1,55 @@
 # 阶段 E 权威进度单（兼容制度与生态规模化）
 
+## 2026-11-30 W82-R5 篡改证明负例与 Windows 清单路径
+
+> **结论先行**：PR #63 尖 `37e9048269e5371f4058b1cfbad725e74ead03d1` 的 `windows-latest` 与 `daemon feature (windows-latest)` 失败，因为工具清单样例 `/tmp/tool.wasm` 在 Windows 上不是绝对路径。测试改为当前平台的绝对路径，运行时检查没有放宽。macOS arm64 上该单测 `1 passed`，daemon feature `clippy -D warnings` 与 `fmt` 检查为 0。同一 live 探针把 `command_proof` 签名首字节翻转，mint 返回 `DURABILITY` / `Blob capability authority failed`，随后正确证明的 mint/read/release 仍成功。`llm_chat` 仍是 `NOT_SUPPORTED` / `provider does not offer this model`，没有完成的外部聊天回复。证据见 [w82-r5-eight-channel-mount-20261130.md](../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §9（`H4`）。[ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 维持 **`VERIFIED`**，决策 1A/2A/3A/4 未放宽。台账计数不变：**`169 claims / 225 evidence` / `17 risks`（`open_P0 = 0`，`H8 = 0`）**。
+>
+> **仍未闭合**：外部提供者上的完成 `llm_chat`、`path_handle` / `recipient` / `max_reads` / scope 逐字段篡改矩阵、`PreparedToolInput`、工具终态唤醒、`NLOS_DOGFOOD_EXPECT_FULL`、§7.2 schema/golden、`ROAD-E-001`，以及本提交之后的 Linux/Windows CI。本轮没有复跑 TypeScript `12/12`、Python `7/7` 或 dogfood。`purpose_digest = None` 的根仍然不能授权三新服务。
+
+| Wave / 车道 | 范围与核心交付 | 实测数据与保障等级 | 诚实未闭环边界 |
+|---|---|---|---|
+| `W82-R5` 证明负例与 Windows 路径 | 清单样例使用平台绝对路径；live 单字节 `command_proof` 签名拒绝 | `H4`：清单单测 `1 passed`；daemon `clippy -D warnings` 与 `fmt` 检查为 0；TS live 退出 0，`tampered_proof=ok`，`llm_chat=16` | 见上；Windows/Linux 以本提交 CI 为准，本文不记为已绿 |
+
+## 2026-11-30 W82-R5 闭合白名单与 fixture invoke
+
+> **结论先行**：同一集成分支上，`local-qwen` 的 `EFFECT_UNKNOWN` 来自本地 key pool 在转发上游前的 HTTP 400，而网关已先写 attempt fence。闭合发现白名单现在在 `Prepare` 之前返回 `NOT_SUPPORTED`（16）`provider does not offer this model`。macOS arm64 真实 socket 上，先前通过的 `negotiate`、`query_budget`、`attenuate_budget`、子查询、`list_tools`、错摘要与 blob mint/read/release 仍通过；`invoke_tool` 对目录 guest 的 `run` 返回 JSON `42`。没有完成的外部聊天回复。证据见 [w82-r5-eight-channel-mount-20261130.md](../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §8（`H4`）。[ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 维持 **`VERIFIED`**，决策 1A 未放宽。台账计数不变：**`169 claims / 225 evidence` / `17 risks`（`open_P0 = 0`，`H8 = 0`）**。
+>
+> **仍未闭合（本节当时）**：外部提供者上的完成 `llm_chat`、篡改 `command_proof`、`PreparedToolInput`、工具终态唤醒、`NLOS_DOGFOOD_EXPECT_FULL`、§7.2 schema/golden、`ROAD-E-001`、Linux/Windows。本轮没有复跑 TypeScript `12/12`、Python `7/7` 或 dogfood。`purpose_digest = None` 的根仍然不能授权三新服务。文首一节已补上单字节 `command_proof` 签名拒绝，并修正 Windows 清单样例路径。
+
+| Wave / 车道 | 范围与核心交付 | 实测数据与保障等级 | 诚实未闭环边界 |
+|---|---|---|---|
+| `W82-R5` 白名单与 invoke | 闭合 allowlist 在 fence 前失败；完成的 4xx 不再记未知效应；live `invoke_tool` 跑目录 `run` | `H4`：driver lib `11`、gateway `24`、keypool `9`；daemon `daemon_eight_channel_mount` `4 passed`；driver `clippy -D warnings` 与 `fmt --all --check` 为 0；TS live 退出 0，`llm_chat=16`，`invoke_tool=42` | 见上；未跑 daemon lib、TS `12/12`、Py `7/7` 与三平台 |
+
+## 2026-11-30 W82-R5 价格、宿主 child 与 wasm catalog
+
+> **结论先行**：同一集成分支上，live 探针传入 `--llm-model-price local-qwen` 与 `--register-llm-child`，wasm host 改为本树 `nlos-wasm-sandbox-host`。macOS arm64 真实 socket 上，匹配选择器的 `attenuate_budget` 成功，子会话 `query_budget` 的 `api_calls` limit 与 remaining 都是 `1`，父账户在衰减后仍是 `10000`；`list_tools` 返回一条 `echo`；`llm_chat` 越过空价格错误，停在 `EFFECT_UNKNOWN`（19）/`provider effect requires reconciliation`；错文件摘要 mint 为 `INVALID_ARGUMENT`。`invoke_tool` 没有调用。证据见 [w82-r5-eight-channel-mount-20261130.md](../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §7（`H4`）。[ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 维持 **`VERIFIED`**，决策 1A 未放宽。台账计数不变：**`169 claims / 225 evidence` / `17 risks`（`open_P0 = 0`，`H8 = 0`）**。
+>
+> **仍未闭合（本节当时）**：完成的 `llm_chat`、`invoke_tool`、篡改 `command_proof`、`PreparedToolInput`、工具终态唤醒、`NLOS_DOGFOOD_EXPECT_FULL`、§7.2 schema/golden、`ROAD-E-001`、Linux/Windows 与 PR。本轮没有复跑 TypeScript `12/12`。`purpose_digest = None` 的根仍然不能授权三新服务。文首一节已把 `llm_chat` 从 `EFFECT_UNKNOWN` 改为白名单 `NOT_SUPPORTED`，并跑通 fixture `invoke_tool`。
+
+| Wave / 车道 | 范围与核心交付 | 实测数据与保障等级 | 诚实未闭环边界 |
+|---|---|---|---|
+| `W82-R5` 价格与 child | 宿主登记受管子会话；live 探针装入 `local-qwen` 价格并改用真实 wasm host；错文件摘要负例 | `H4`：`daemon_eight_channel_mount` `4 passed`；`fmt --all --check` 与 daemon feature `clippy -D warnings` 为 0；TS live 退出 0；Py `7/7`；dogfood pytest `1 passed` | 见上；未跑 lib 套件、TS `12/12` 与三平台 |
+
+## 2026-11-30 W82-R5 宿主预置修复（ADR-0028 晋升 VERIFIED）
+
+> **结论先行**：在 Stage 3 尖 `eb0dbf8cf922b4a6cfb51dbf112933c9fcf2146d` 上，`system-control-daemon` 增加 `--provision-service-capabilities`、`--provision-llm-root` 与可选 `--llm-model-price`。macOS arm64 真实 socket 上，operator 主体拿到三枚 purpose-bound 会话槽后，`query_budget` 与带证明的 blob mint/read/release 成功；空价格表的 `llm_chat` 为 `NOT_SUPPORTED`，未注册 child 的 `attenuate_budget` 为 `NOT_FOUND`，假 wasm host 的 `list_tools` 停在宿主 `StderrLimit`。冻结 conformance 复跑为 TypeScript `12/12`、Python `7/7`。证据仍是 [w82-r5-eight-channel-mount-20261130.md](../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §6（`H4`）。[ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 晋升 **`VERIFIED`**。台账计数不变：**`169 claims / 225 evidence` / `17 risks`（`open_P0 = 0`，`H8 = 0`）**。
+>
+> **当时仍未闭合**：有价格的 `llm_chat`、已注册 child 的预算衰减、`invoke_tool`、篡改证明负例、`PreparedToolInput`、工具终态唤醒、`NLOS_DOGFOOD_EXPECT_FULL`、§7.2 schema/golden、`ROAD-E-001`、Linux/Windows 与 PR。价格、已登记 child 与 catalog 已由文首一节接上。`SABI v1.0` 长期冻结与阶段 E `EXITED` 仍待维护者签字。`purpose_digest = None` 的根仍然不能授权三新服务。
+
+| Wave / 车道 | 范围与核心交付 | 实测数据与保障等级 | 诚实未闭环边界 |
+|---|---|---|---|
+| `W82-R5` 宿主预置 | 从 operator root 委派三枚服务 purpose 能力并按主体登记；为 operator 懒创建 LLM 根账户；live/dogfood 改走成功路径 | `H4`：`daemon_eight_channel_mount` `3 passed`；`fmt --all --check` 与 daemon feature `clippy -D warnings` 为 0；TS live 与 dogfood pytest `1 passed`；TS `12/12`、Py `7/7` | 见上；未跑 lib 套件与三平台 |
+
+## 2026-11-30 W82-R5 八通道挂载合流（ADR-0028 维持 ACCEPTED）
+
+> **结论先行**：`W82-R5-INT-E2E` 在 `feat/w82-wave5-eight-channel-mount`（基线 `bd411c1c4`）合流 Stage 2A daemon 与 Stage 2B Py/TS SDK。macOS arm64 真实 `system-control-daemon` 向 Python 与 TypeScript 提供 8 个服务名；`channel` / `wait_control` / `operation_control` 的既有路径可调用；`llm_gateway`、`tool_sandbox`、`blob_reference` 在无会话槽、无账户、空价格表时失败闭合。证据：[w82-r5-eight-channel-mount-20261130.md](../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md)（`H4`）。[ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 在本段当时保持 **`ACCEPTED`**，不晋升 `VERIFIED`。同日宿主预置修复已把它晋升为 `VERIFIED`，见上一节。台账为 **`169 claims / 225 evidence`（`stage-b 149`, `stage-c 32`, `stage-d 13`, `stage-e 31`）/ `17 risks`（`open_P0 = 0`，`H8 = 0`）**。
+>
+> **仍阻塞**：socket 不能注册服务能力槽；operator root 不自动进槽且 `purpose_digest = None` 不能授权三新服务；CLI 无 `--operator-purpose-digest`；`llm_chat`、blob mint/release 成功路径、tool invoke、命令验签、子预算、`PreparedToolInput`、工具终态唤醒与全量 dogfood 语音笔记都未实证。`ROAD-E-001`、schema/golden 门、三平台 CI 与 PR 都未在本轮执行。`SABI v1.0` 长期冻结与阶段 E `EXITED` 仍待维护者签字。
+
+| Wave / 车道 | 范围与核心交付 | 实测数据与保障等级 | 诚实未闭环边界 |
+|---|---|---|---|
+| `W82-R5-INT-E2E` | 合流 Stage 2 脏工作区；Py/TS conformance 补命令证明；登记本证据并回填台账 | `H4`：`daemon_eight_channel_mount` `2 passed`；`nlos-system-control` lib `76 passed`；`nlos-driver-llm-http` lib `10 passed`；`fmt --all --check` 与两 crate `clippy -D warnings` 为 0；Py unittest `17` OK；`tsc --noEmit` 0；TS 12 suite、Py `7/7`、TS live 与 dogfood pytest `1 passed` | 成功的三新服务调用、验签、`ROAD-E-001`、Linux/Windows、PR 均未完成；ADR 不晋升 |
+
 ## 2026-11-22 W82-R4-IND 后 DEL-BASE 独立工程加固波
 
 > **结论先行与待签批主入口**：`W82-R4-IND`（不阻塞于 `ADR-0028` 人工批复的 4 路独立工程加固波）已完成 Wave 1 四条隔离车道编码取证及 Wave 2 单一共享台账集成（`W82-R4-INT-SYNC`）：落地 `nlos-runtime-tokio` `O(k)` 终态 wait 清理 / `O(1)` 唤醒索引与 `100K` 同时唤醒风暴实证（[B-RUNTIME-U11](../evidence/stage-b/b-runtime-u11-o1-purge-and-wake-storm-20261122.md)，`H4`）、`nlos-plan` `plan_nodes_state_order` 覆盖索引与 `select_bounded` 零 Temp B-Tree 归并（[C-SCHED-002](../evidence/stage-c/c-sched-002-indexed-select-scale-20261122.md)，`H4`）、`nlos-notify` 第 12 维人类注意力 `AttentionPolicyController` 边车策略引擎（[D-NOTIFY-ATTN-001](../evidence/stage-d/d-notify-attention-policy-20261122.md)，`H4`）与 `nlos-slice-k` `ROAD-A-003` 无模型纯代码应用端到端纵切面（[E-ECO-001](../evidence/stage-e/e-eco-001-road-a003-pure-code-no-model-20261122.md)，`H4`），全仓机器台账同步为 **`169 claims / 224 evidence`（`stage-b 149`, `stage-c 32`, `stage-d 13`, `stage-e 30`）/ `17 risks`（`open_P0 = 0`）**。
@@ -630,7 +680,7 @@ flowchart LR
    | `W82-D` | Python 独立 wheel 打包与 Ed25519 认证持久会话前置件已合并。见 [PR #42](https://github.com/cty12356541/llmos/pull/42)。 | 通过 `B82-SDK` 后补齐 Python/TS 客户端与跨进程 conformance。 |
    | `W82-INT` | 设计终裁登记、`sha2` 预锁与上述实现合流。见 [PR #44](https://github.com/cty12356541/llmos/pull/44)和 [PR #47](https://github.com/cty12356541/llmos/pull/47)。 | 通过 `B82-INT` 后验收三通道挂载、吊销联动、外部双脑 Dogfood 与 `[ROAD-E-001]` 完整回归，提交 Evidence 和台账回执。 |
 
-**当前状态与保障等级**。`W82` 为 `IN_PROGRESS / PARTIALLY_MERGED`：**`W82-A`（三平台 DONE）、`W82-B`（三服务库三平台 DONE）、`W82-C`（macOS 本地 ACCEPTANCE PASS，三平台 CI 待跑）与 `W82-D`（macOS 本地 Py/TS SDK + wheel + 受限 IPC 一致性，三平台 CI 待跑）均已落盘相应证据，整车道为 `4/5` 本地完成、`W82-INT` 保持 `IN_PROGRESS / PARTIAL`**（`W82-R2` 已合流 Wave 1 并落地 `nlos-compat-shim` 三保留名映射与 Daemon 吊销联动回收；`W82-R3` 已修复 `GAP-2 Part A` 网关信封对齐并产出 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) `PROPOSED` 待签认，尚待 `GAP-1 / GAP-2 Part B / GAP-3` 落地后推进全 8 通道挂载与外部 `qq-agent` 消费闭环）。`E-DOGFOOD-001` 仍为 `POC` 反例。[最新 Wave 3 收口记录](./stage-e-progress.md#2026-11-21-w82-r3-并行推进台账校准与-adr-0028-待签认) · [Wave 2 集成预检](./stage-e-progress.md#2026-11-21-w82-r2-集成预检与合规收口)
+**当前状态与保障等级**。`W82` 为 `IN_PROGRESS / PARTIALLY_MERGED`：**`W82-A`（三平台 DONE）、`W82-B`（三服务库三平台 DONE）、`W82-C`（macOS 本地 ACCEPTANCE PASS，三平台 CI 待跑）与 `W82-D`（macOS 本地 Py/TS SDK + wheel + 受限 IPC 一致性，三平台 CI 待跑）均已落盘相应证据，整车道为 `4/5` 本地完成、`W82-INT` 保持 `IN_PROGRESS / PARTIAL`**。`W82-R3` 产出的 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 已于 2026-11-30 由维护者签认为 `ACCEPTED`，并在同日宿主预置修复后晋升 `VERIFIED`：真实 socket 上 `query_budget` 与带证明的 blob mint/read/release 成功；随后 §7 曾把 `llm_chat` 停在 `EFFECT_UNKNOWN`。§8 改为闭合白名单上的 `NOT_SUPPORTED`，fixture `invoke_tool` 返回 `42`；外部聊天与 `qq-agent` 全路径仍未闭合（[2026-11-30 白名单与 invoke 记录](./stage-e-progress.md#2026-11-30-w82-r5-闭合白名单与-fixture-invoke)）。`E-DOGFOOD-001` 仍为 `POC` 反例。[最新 W82-R5 记录](./stage-e-progress.md#2026-11-30-w82-r5-闭合白名单与-fixture-invoke) · [Wave 3 收口记录](./stage-e-progress.md#2026-11-21-w82-r3-并行推进台账校准与-adr-0028-待签认) · [Wave 2 集成预检](./stage-e-progress.md#2026-11-21-w82-r2-集成预检与合规收口)
 
 ### E.6.1.10 W82-R2 合流与前置签认清册（2026-11-21）
 
@@ -658,7 +708,7 @@ flowchart LR
 ### E.6.3 关联权威入口
 
 - **当前系统架构规范**：[06-架构设计总纲-v0.5.md](../design/06-架构设计总纲-v0.5.md)（§9 兼容契约、§15 Device 与 Driver ABI、§23 Application/Package 与更新模型、§28.5 阶段 E 交付物与 `[ROAD-E-001]`、§29 永久非目标与延后目标、§30 Claim/Evidence 晋升）
-- **阶段 E 总体架构决策记录**：[ADR-0027（阶段 E SABI v1.0 长期兼容制度、核外兼容垫片与生态商店治理架构）](./adrs/0027-stage-e-sabi-long-term-compatibility-and-store-governance.md)（`VERIFIED`）、[ADR-0028（W82-INT 服务授权与线级绑定决策）](./adrs/0028-w82-int-service-authorization-and-wire-binding.md)（`PROPOSED / DESIGN` 待维护者签认）
+- **阶段 E 总体架构决策记录**：[ADR-0027（阶段 E SABI v1.0 长期兼容制度、核外兼容垫片与生态商店治理架构）](./adrs/0027-stage-e-sabi-long-term-compatibility-and-store-governance.md)（`VERIFIED`）、[ADR-0028（W82-INT 服务授权与线级绑定决策）](./adrs/0028-w82-int-service-authorization-and-wire-binding.md)（`VERIFIED`；2026-11-30 真实 socket 闭合 `query_budget` 与带证明的 blob mint/read/release，其余成功路径仍见证据 §6）
 - **前序阶段进度与项目管理基线**：[项目管理机制 README.md](./README.md)、[项目知识渐进式披露与自动 CRUD 规则](./project-knowledge-progressive-disclosure.md)、[NLOS 总任务计划书](./nlos-goal-delivery-plan.md)、[DEL-BASE 规范到实际产品覆盖审计](./del-base-coverage-audit.md)、[DEL-RES 资源边界画像](./del-res-resource-profile.md)（`IN_PROGRESS / DESIGN`）、[stage-b-progress.md](./stage-b-progress.md)、[stage-c-progress.md](./stage-c-progress.md)、[stage-d-progress.md](./stage-d-progress.md)
 - **W82-R3 新增实证与阶段 B 协同入口**：[W82-R3-GW-FIX 网关信封对齐修复](../evidence/stage-e/w82-r3-gateway-envelope-fix-20261121.md)（`H4`）、[B-ARTIFACT-U12 并发 GC 修复](../evidence/stage-b/b-artifact-u12-concurrent-gc-20261121.md)（`H4`）、[B-RES-PROFILE-AUDIT 资源与沙箱审计](../evidence/stage-b/b-res-profile-audit-20261121.md)（`H3`）
 - **直接关联的前序架构决策记录（ADR）**：[ADR-0001](./adrs/0001-stage-b-core-language-and-runtime.md)、[ADR-0003](./adrs/0003-stage-b-idl-and-canonical-encoding.md)、[ADR-0011](./adrs/0011-ipc-principal-auth-signature-passthrough.md)、[ADR-0013](./adrs/0013-cross-authority-verify-then-commit-contract.md)、[ADR-0014](./adrs/0014-schema-channel-freeze-v1-beta.md)、[ADR-0015](./adrs/0015-dual-layer-untrusted-execution-isolation.md)、[ADR-0022](./adrs/0022-operator-root-capability-issuance.md)、[ADR-0024](./adrs/0024-driver-provider-payload-codec-freeze.md)、[ADR-0025](./adrs/0025-stage-d-hybrid-desktop-compositor-and-trusted-ui-layering.md)、[ADR-0026](./adrs/0026-cross-physical-host-transport-and-consensus-expansion.md)

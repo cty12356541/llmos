@@ -228,16 +228,42 @@ fn status_of(snapshot: OperationSnapshot) -> OperationStatus {
     }
 }
 
+/// Fallback for an operation id the sqlite store does not own.
+///
+/// `None` means the id is not a tool operation the caller may see. The
+/// daemon then keeps the sqlite `NOT_FOUND` result. A denial and a missing
+/// tool operation are not distinguishable in the sandbox library, so both
+/// stay `NOT_FOUND` instead of being upgraded to a rights failure.
+pub trait ToolOperationBridge {
+    /// Projects one tool operation into an `OperationControl` response.
+    fn bridge_query(&self, request: &Envelope) -> Option<Envelope>;
+
+    /// Requests cancellation of one tool operation.
+    fn bridge_cancel(&self, request: &Envelope) -> Option<Envelope>;
+}
+
 /// Typed `OperationControl` service bound to the daemon's durable operation
 /// store: `query` (QUERY) and `cancel` (MUTATION, cancel-epoch fence).
 pub struct OperationControlService<'a> {
     store: &'a SqliteOperationStore,
+    tool_bridge: Option<&'a dyn ToolOperationBridge>,
 }
 
 impl<'a> OperationControlService<'a> {
     #[must_use]
     pub const fn new(store: &'a SqliteOperationStore) -> Self {
-        Self { store }
+        Self {
+            store,
+            tool_bridge: None,
+        }
+    }
+
+    /// Attaches the tool-sandbox fallback used when the sqlite store has no
+    /// such operation. Existing five-service mounts pass no bridge.
+    #[must_use]
+    pub const fn with_tool_bridge(mut self, bridge: &'a dyn ToolOperationBridge) -> Self {
+        self.tool_bridge = Some(bridge);
+        self
     }
 
     /// Handles one validated-envelope-shaped request and always returns a
@@ -281,10 +307,10 @@ impl<'a> OperationControlService<'a> {
                     .as_ref()
                     .ok_or(OperationControlError::InvalidRequest)
                     .and_then(operation_handle_from_reference)?;
-                let snapshot = self
-                    .store
-                    .inspect(handle)
-                    .map_err(|error| store_error(&error))?;
+                let snapshot = match self.store.inspect(handle) {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => return self.bridge_or_error(request, &error, false),
+                };
                 response_envelope(request, correlation_id(context), status_of(snapshot))
             }
             CANCEL_OPERATION_METHOD => {
@@ -302,18 +328,39 @@ impl<'a> OperationControlService<'a> {
                     .ok_or(OperationControlError::InvalidRequest)
                     .and_then(operation_handle_from_reference)?;
                 let receipt = stable_cancel_receipt(handle, payload.expected_cancel_epoch);
-                let snapshot = self
-                    .store
-                    .request_cancel_idempotent(
-                        handle,
-                        CancelEpoch::new(payload.expected_cancel_epoch),
-                        receipt,
-                    )
-                    .map_err(|error| store_error(&error))?
-                    .snapshot();
+                let snapshot = match self.store.request_cancel_idempotent(
+                    handle,
+                    CancelEpoch::new(payload.expected_cancel_epoch),
+                    receipt,
+                ) {
+                    Ok(updated) => updated.snapshot(),
+                    Err(error) => return self.bridge_or_error(request, &error, true),
+                };
                 response_envelope(request, correlation_id(context), status_of(snapshot))
             }
             _ => Err(OperationControlError::UnknownMethod),
         }
+    }
+
+    fn bridge_or_error(
+        &self,
+        request: &Envelope,
+        error: &StoreError,
+        cancel: bool,
+    ) -> Result<Envelope, OperationControlError> {
+        let mapped = store_error(error);
+        if matches!(mapped, OperationControlError::NotFoundOrStale)
+            && let Some(bridge) = self.tool_bridge
+        {
+            let projected = if cancel {
+                bridge.bridge_cancel(request)
+            } else {
+                bridge.bridge_query(request)
+            };
+            if let Some(response) = projected {
+                return Ok(response);
+            }
+        }
+        Err(mapped)
     }
 }

@@ -27,6 +27,7 @@ from nlos_sdk import (  # noqa: E402  (import first to wire gen/python path)
     WAIT_STATE_CANCELLED,
     WAIT_STATE_PENDING,
     WAIT_STATE_WOKEN,
+    BlobCommandScope,
     BlobReferenceClient,
     BlobReferenceError,
     CommonSemanticsError,
@@ -64,6 +65,17 @@ from nlos.sabi.v1 import operation_control_pb2 as _op_pb  # noqa: E402
 from nlos.sabi.v1 import service_directory_pb2 as _dir_pb  # noqa: E402
 from nlos.sabi.v1 import tool_sandbox_pb2 as _tool_pb  # noqa: E402
 from nlos.sabi.v1 import wait_control_pb2 as _wait_pb  # noqa: E402
+
+
+def _blob_command_scope(issued_at_ms: int = 1_700_000_000_000) -> BlobCommandScope:
+    return BlobCommandScope(
+        workspace_id=b"\x51" * 16,
+        namespace_id=b"\x52" * 16,
+        workspace_revision=1,
+        source_capability_id=b"\x53" * 16,
+        source_capability_generation=1,
+        issued_at_ms=issued_at_ms,
+    )
 
 
 def _new_schema(name: str, major: int = 1, minor: int = 0) -> _env_pb.SchemaIdentity:
@@ -763,6 +775,8 @@ class TestSabiV11AuthenticatedSocketRoundtrips(unittest.IsolatedAsyncioTestCase)
                         principal_id=identity.principal_id,
                         application_id=identity.application_id,
                         process_id=identity.process_id,
+                        command_signer=signer,
+                        command_scope=_blob_command_scope(),
                     )
 
                     negotiated = [
@@ -1118,7 +1132,10 @@ class TestSecurityAndBoundaryChecks(unittest.IsolatedAsyncioTestCase):
             await server.start()
             try:
                 async with await BlobReferenceClient.connect_authenticated(
-                    str(sock), signer=signer, principal_id=holder_a
+                    str(sock),
+                    signer=signer,
+                    principal_id=holder_a,
+                    command_scope=_blob_command_scope(),
                 ) as client_a:
                     file_digest = hashlib.sha256(server.secret_blob).digest()
 

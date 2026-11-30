@@ -1,6 +1,8 @@
 //! Canonical SABI envelope adapter for the four gateway methods.
 
-use nlos_capability::service_call::{AuthorizationError, CallBinding, ServiceMethod};
+use nlos_capability::service_call::{
+    AuthorizationError, CallBinding, RuntimeCaller, ServiceMethod,
+};
 use nlos_schema::sabi::v1::{
     AttenuateBudgetRequest, Envelope, LlmChatRequest, OperationReference, QueryBudgetRequest,
     ReceiptReference, RecordExternalUsageRequest, RetryDirective, SabiErrorCode, SabiFailure,
@@ -13,7 +15,7 @@ use nlos_schema::{
     encode_llm_chat_result, encode_query_budget_result, encode_record_external_usage_result,
     encode_sabi_envelope, validate_sabi_request_context, validate_sabi_response_context,
 };
-use nlos_types::{Generation, OperationId, ReceiptId};
+use nlos_types::{ApplicationId, Generation, NamespaceId, OperationId, PrincipalId, ReceiptId};
 
 use super::{
     ChildBudgetBinding, ChildSessionBinding, Gateway, GatewayAccountBinding, GatewayError,
@@ -303,6 +305,7 @@ fn wire_failure(error: GatewayError) -> (SabiErrorCode, Option<OperationId>, Ret
         GatewayError::IncompatibleSchema => SabiErrorCode::AbiVersion,
         GatewayError::UnsupportedMethod
         | GatewayError::UnsupportedModel
+        | GatewayError::ProviderModelUnavailable
         | GatewayError::UnsupportedBinding => SabiErrorCode::NotSupported,
         GatewayError::Budget(_) => SabiErrorCode::Budget,
         GatewayError::Quota | GatewayError::WriterBusy => SabiErrorCode::Quota,
@@ -316,6 +319,60 @@ fn wire_failure(error: GatewayError) -> (SabiErrorCode, Option<OperationId>, Ret
         _ => SabiErrorCode::InvalidArgument,
     };
     (code, reconciliation, RetryDirective::DoNotRetry)
+}
+
+impl GatewayAccountBinding {
+    /// Principal bound into the journal account. Host routing must use this
+    /// value; it is not recoverable from the account id alone.
+    #[must_use]
+    pub const fn principal(self) -> PrincipalId {
+        self.binding.principal
+    }
+
+    /// Application bound into the journal account.
+    #[must_use]
+    pub const fn application(self) -> ApplicationId {
+        self.binding.application
+    }
+
+    /// Namespace bound into the journal account. Child routes keep this
+    /// namespace even when the parent root route is absent.
+    #[must_use]
+    pub const fn namespace(self) -> NamespaceId {
+        self.binding.namespace
+    }
+
+    /// Session-scoped recipient for a child account. Root accounts return
+    /// `None`. The daemon routes later calls by this caller and never invents
+    /// one from a wire selector.
+    #[must_use]
+    pub const fn recipient(self) -> Option<RuntimeCaller> {
+        self.binding.recipient
+    }
+}
+
+impl Gateway {
+    /// Projects every activated journal account, including child recipients.
+    ///
+    /// Restart recovery uses this snapshot. Selectors on the wire are not
+    /// consulted. A poisoned store lock fails closed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GatewayError::Durability`] when the journal lock is poisoned
+    /// or the writer is no longer ready.
+    pub fn journal_accounts(&self) -> Result<Vec<GatewayAccountBinding>, GatewayError> {
+        let store = self.lock()?;
+        Ok(store
+            .state
+            .accounts
+            .iter()
+            .map(|(&account, record)| GatewayAccountBinding {
+                account,
+                binding: record.binding,
+            })
+            .collect())
+    }
 }
 
 fn envelope_schema_identity() -> SchemaIdentity {

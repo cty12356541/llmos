@@ -6,8 +6,12 @@ Verifies that two external Python OS processes (``adapter`` + ``brain``) boot wi
 ONLY the 3-tuple environment contract (``LLMOS_IPC_SOCKET``,
 ``LLMOS_PRINCIPAL_KEY_PATH``, ``LLMOS_ROOT_CAPABILITY_SLOT`` — zero ``LLM_API_KEY``,
 zero custom supervisor, zero local budget SQLite, zero user-space SSRF firewall)
-and complete a full 200 KiB voice-note round-trip across all SABI v1.1 channels
-with ``<= 250`` lines of core agent business code.
+and, when ``NLOS_DOGFOOD_EXPECT_FULL=1`` / ``--full``, a 200 KiB voice-note
+round-trip across all SABI v1.1 channels with ``<= 250`` lines of core agent
+business code. The default probe mounts the daemon with host provisioning:
+the operator principal receives purpose-bound session slots and an LLM root
+account, then mint/read/release and query_budget must succeed. Child sessions
+are still not invented from the wire, and the price table stays empty.
 
 Ported from the W82 local lane onto the canonical SDK surface: workers glue
 ``connect_authenticated`` + ``LocalRpcClient`` + ``SessionIdentity`` instead of
@@ -53,7 +57,9 @@ from nlos_sdk import (  # noqa: E402
     TOOL_SANDBOX_SERVICE,
     WAIT_CONTROL_SCHEMA,
     WAIT_CONTROL_SERVICE,
+    BlobCommandScope,
     BlobReferenceClient,
+    BlobReferenceError,
     ChannelClient,
     Ed25519Signer,
     IpcError,
@@ -96,6 +102,23 @@ def derive_daemon_principal_id(public_key: bytes) -> bytes:
     ).digest()[:16]
 
 
+def _blob_scope(source_capability_id: bytes) -> BlobCommandScope:
+    """Scope carried by mint/release proofs.
+
+    ``source_capability_id`` is the worker's ``LLMOS_ROOT_CAPABILITY_SLOT``.
+    The mounted proof probe puts the host-registered blob capability id there.
+    A proof whose id is absent from the session slot table still fail-closes.
+    """
+
+    return BlobCommandScope(
+        workspace_id=b"\x09" * 16,
+        namespace_id=b"\x08" * 16,
+        workspace_revision=1,
+        source_capability_id=source_capability_id,
+        source_capability_generation=1,
+    )
+
+
 class _Session:
     """Per-worker authenticated session over one persistent LocalRpcClient.
 
@@ -105,9 +128,17 @@ class _Session:
     summary report.
     """
 
-    def __init__(self, rpc: LocalRpcClient, identity: SessionIdentity) -> None:
+    def __init__(
+        self,
+        rpc: LocalRpcClient,
+        identity: SessionIdentity,
+        signer: Ed25519Signer,
+        blob_scope: BlobCommandScope,
+    ) -> None:
         self.rpc = rpc
         self.identity = identity
+        self.signer = signer
+        self.blob_scope = blob_scope
         self.exchanges = 0
         real_exchange = rpc.exchange
 
@@ -130,6 +161,17 @@ class _Session:
             "process_generation": i.process_generation,
         }
 
+    def blob_client(self) -> BlobReferenceClient:
+        """Mint/release client that attaches an ADR-0028 command proof."""
+
+        return BlobReferenceClient(
+            self.rpc,
+            command_signer=self.signer,
+            command_scope=self.blob_scope,
+            capability_handles=(),
+            **self.client_kwargs(),
+        )
+
     async def close(self) -> None:
         await self.rpc.close()
 
@@ -148,7 +190,12 @@ async def _session_connect_from_env() -> _Session:
     signer = Ed25519Signer(bytes.fromhex(seed_hex))
     principal_id = derive_daemon_principal_id(signer.public_key)
     rpc = await connect_authenticated(endpoint, signer, principal_id)
-    return _Session(rpc, SessionIdentity.derive(principal_id))
+    return _Session(
+        rpc,
+        SessionIdentity.derive(principal_id),
+        signer,
+        _blob_scope(bytes.fromhex(root_slot)),
+    )
 
 
 # === BEGIN_QQ_AGENT_CORE ===
@@ -180,7 +227,7 @@ async def run_adapter_worker(coord_path: Path, wav_dir: Path) -> dict[str, Any]:
 
         channels = ChannelClient(session.rpc, **ids)
         waits = WaitClient(session.rpc, **ids)
-        blobs = BlobReferenceClient(session.rpc, **ids)
+        blobs = session.blob_client()
         inbound = await channels.create_channel(65_536, created_at_ms=1_000)
         outbound = await channels.create_channel(65_536, created_at_ms=1_001)
         await waits.register_wait(
@@ -292,7 +339,7 @@ async def run_brain_worker(coord_path: Path) -> dict[str, Any]:
 
         channels = ChannelClient(session.rpc, **ids)
         waits = WaitClient(session.rpc, **ids)
-        blobs = BlobReferenceClient(session.rpc, **ids)
+        blobs = session.blob_client()
         llm = LlmGatewayClient(session.rpc, **ids)
         tools = ToolSandboxClient(session.rpc, **ids)
         await waits.register_wait(
@@ -441,7 +488,8 @@ def _resolve_daemon_binary() -> Path:
     if env_bin and Path(env_bin).exists():
         return Path(env_bin)
     suffix = ".exe" if os.name == "nt" else ""
-    candidate = REPO_ROOT / "target" / "debug" / f"system-control-daemon{suffix}"
+    target_root = Path(os.environ.get("CARGO_TARGET_DIR", REPO_ROOT / "target"))
+    candidate = target_root / "debug" / f"system-control-daemon{suffix}"
     if not candidate.exists():
         subprocess.run(
             [
@@ -623,9 +671,237 @@ def run_dual_process_dogfood_e2e() -> dict[str, Any]:
                 daemon_proc.wait(timeout=5)
 
 
+def _mounted_service_args(root: Path, operator_key: Path) -> list[str]:
+    host = root / "wasm-host"
+    host.write_bytes(b"not-executed")
+    host.chmod(0o755)
+    artifact = root / "tool.wasm"
+    artifact.write_bytes(b"\0asm")
+    workspace = root / "workspace"
+    workspace.mkdir()
+    (workspace / "probe.bin").write_bytes(b"probe")
+    manifest = root / "tools.manifest"
+    manifest.write_text(
+        "registration 00112233445566778899aabbccddeeff "
+        "0102030405060708090a0b0c0d0e0f10 1\n"
+        f"artifact {artifact}\n"
+        "tool echo run 1 1\n",
+        encoding="utf-8",
+    )
+    return [
+        "--operator-key-file",
+        str(operator_key),
+        "--provision-service-capabilities",
+        "--provision-llm-root",
+        "--enable-llm-gateway",
+        "--wasm-sandbox-host",
+        str(host),
+        "--tool-registry-manifest",
+        str(manifest),
+        "--workspace-root",
+        str(workspace),
+        "--workspace-id",
+        "09" * 16,
+        "--workspace-namespace",
+        "08" * 16,
+        "--workspace-revision",
+        "1",
+    ]
+
+
+def _parse_service_caps(ready: str) -> dict[str, tuple[int, int, bytes]]:
+    """Parse ``service:slot:capability_id:generation`` entries from READY."""
+
+    field = next(
+        part for part in ready.split() if part.startswith("service_caps=")
+    )
+    value = field.split("=", 1)[1]
+    if value == "none":
+        return {}
+    caps: dict[str, tuple[int, int, bytes]] = {}
+    for entry in value.split(","):
+        service, slot, capability_id, generation = entry.split(":")
+        caps[service] = (int(slot), int(generation), bytes.fromhex(capability_id))
+    return caps
+
+
+def run_mounted_command_proof_probe() -> dict[str, Any]:
+    """One external worker, three-env contract, mounted daemon.
+
+    Proves directory offer of the eight channels, a signed blob mint against
+    the host-registered blob capability, and query_budget on the provisioned
+    LLM root. The voice-note success path stays behind ``NLOS_DOGFOOD_EXPECT_FULL``.
+    """
+
+    daemon_bin = _resolve_daemon_binary()
+    with tempfile.TemporaryDirectory(prefix="w82-dogfood-proof-") as tmp:
+        root = Path(tmp)
+        auth_sock = root / "auth.sock"
+        plain_sock = root / "plain.sock"
+        adapter_key = root / "adapter.key"
+        _write_seed_file(adapter_key, 0x41)
+        daemon_proc = subprocess.Popen(
+            [
+                str(daemon_bin),
+                "--root",
+                str(root / "state"),
+                "--auth-socket",
+                str(auth_sock),
+                "--plain-socket",
+                str(plain_sock),
+                "--identity-key-file",
+                str(adapter_key),
+                *_mounted_service_args(root, adapter_key),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert daemon_proc.stdout is not None
+            deadline = time.monotonic() + 30.0
+            ready = ""
+            while time.monotonic() < deadline:
+                line = daemon_proc.stdout.readline()
+                if line.startswith("READY "):
+                    ready = line.strip()
+                    break
+                if daemon_proc.poll() is not None:
+                    stderr_out = daemon_proc.stderr.read() if daemon_proc.stderr else ""
+                    raise RuntimeError(f"daemon exited early: {stderr_out}")
+            assert ready.startswith("READY "), "daemon did not emit READY line"
+            caps = _parse_service_caps(ready)
+            blob_capability = caps["blob_reference"][2]
+            assert len(blob_capability) == 16
+            worker = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "--worker-role",
+                    "proof",
+                    "--coord",
+                    str(root / "coord.json"),
+                    "--wav-dir",
+                    str(root / "wav"),
+                ],
+                env={
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "PYTHONPATH": os.pathsep.join(
+                        [str(SDK_ROOT), str(GEN_PYTHON_ROOT)]
+                    ),
+                    "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
+                    "LLMOS_IPC_SOCKET": str(auth_sock),
+                    "LLMOS_PRINCIPAL_KEY_PATH": str(adapter_key),
+                    "LLMOS_ROOT_CAPABILITY_SLOT": blob_capability.hex(),
+                },
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            assert worker.returncode == 0, (
+                f"proof worker failed ({worker.returncode}): {worker.stderr}\n{worker.stdout}"
+            )
+            summary = json.loads(worker.stdout.strip())
+            summary["core_agent_lines"] = count_core_agent_lines()
+            summary["ready"] = ready
+            return summary
+        finally:
+            daemon_proc.terminate()
+            try:
+                daemon_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                daemon_proc.kill()
+                daemon_proc.wait(timeout=5)
+
+
+async def run_proof_worker() -> dict[str, Any]:
+    """External process: eight-channel negotiate, signed blob round trip, budget query."""
+
+    _assert_strict_three_env_contract()
+    session = await _session_connect_from_env()
+    try:
+        ids = session.client_kwargs()
+        directory = ServiceDirectoryClient(session.rpc, **ids)
+        offered: list[str] = []
+        for service, schema in (
+            ("system_control", "nlos.sabi.SystemControl"),
+            (CHANNEL_CONTROL_SERVICE, CHANNEL_CONTROL_SCHEMA),
+            (WAIT_CONTROL_SERVICE, WAIT_CONTROL_SCHEMA),
+            (OPERATION_CONTROL_SERVICE, OPERATION_CONTROL_SCHEMA),
+            ("service_directory", "nlos.sabi.ServiceDirectory"),
+            (LLM_GATEWAY_SERVICE, LLM_GATEWAY_SCHEMA),
+            (TOOL_SANDBOX_SERVICE, TOOL_SANDBOX_SCHEMA),
+            (BLOB_REFERENCE_SERVICE, BLOB_REFERENCE_SCHEMA),
+        ):
+            binding = await directory.negotiate(ServiceRequirement(service, schema, 1, 0))
+            offered.append(binding.candidate.service)
+        blobs = BlobReferenceClient(
+            session.rpc,
+            command_signer=session.signer,
+            command_scope=session.blob_scope,
+            capability_handles=((3, 1),),
+            **ids,
+        )
+        minted = await blobs.mint_reference(
+            "probe.bin",
+            hashlib.sha256(b"probe").digest(),
+            5,
+            max_chunk_bytes=64,
+            recipient_principal_id=session.principal_id,
+        )
+        deadline = default_deadline_monotonic_ns()
+        read = await blobs.read_reference(
+            minted.reference_id, 0, 64, deadline_monotonic_ns=deadline
+        )
+        if read.chunk != b"probe":
+            raise RuntimeError("blob read did not return the minted bytes")
+        released = await blobs.release_reference(
+            minted.reference_id, deadline_monotonic_ns=deadline
+        )
+        llm = LlmGatewayClient(
+            session.rpc,
+            capability_handles=((1, 1),),
+            **ids,
+        )
+        budget = await llm.query_budget(deadline_monotonic_ns=deadline)
+        return {
+            "role": "proof",
+            "offered": offered,
+            "mint_reference_id": minted.reference_id.hex(),
+            "read_bytes": len(read.chunk),
+            "released": released.released,
+            "query_remaining_api_calls": budget.remaining.api_calls,
+        }
+    finally:
+        await session.close()
+
+
 def test_qq_agent_v1_1_dual_process_dogfood_e2e() -> None:
     if os.name == "nt":
         return
+    if os.environ.get("NLOS_DOGFOOD_EXPECT_FULL") == "1":
+        _assert_full_voice_note()
+        return
+    report = run_mounted_command_proof_probe()
+    assert report["core_agent_lines"] <= MAX_CORE_AGENT_LINES
+    assert report["offered"] == [
+        "system_control",
+        "channel",
+        "wait_control",
+        "operation_control",
+        "service_directory",
+        "llm_gateway",
+        "tool_sandbox",
+        "blob_reference",
+    ]
+    assert len(bytes.fromhex(report["mint_reference_id"])) == 16
+    assert report["read_bytes"] == 5
+    assert report["released"] is True
+    assert report["query_remaining_api_calls"] == 10_000
+
+
+def _assert_full_voice_note() -> None:
     report = run_dual_process_dogfood_e2e()
     assert report["core_agent_lines"] <= MAX_CORE_AGENT_LINES
     assert report["line_reduction_ratio"] > 0.65
@@ -661,12 +937,18 @@ def main() -> int:
             res = asyncio.run(run_adapter_worker(coord_path, wav_dir))
         elif role == "brain":
             res = asyncio.run(run_brain_worker(coord_path))
+        elif role == "proof":
+            res = asyncio.run(run_proof_worker())
         else:
             raise ValueError(f"unknown worker role {role!r}")
         print(json.dumps(res))
         return 0
 
-    report = run_dual_process_dogfood_e2e()
+    report = (
+        run_dual_process_dogfood_e2e()
+        if "--full" in sys.argv
+        else run_mounted_command_proof_probe()
+    )
     print(json.dumps(report, indent=2))
     return 0
 

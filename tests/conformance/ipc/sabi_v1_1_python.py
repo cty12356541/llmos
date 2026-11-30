@@ -26,6 +26,7 @@ from nlos_sdk import (  # noqa: E402
     WAIT_STATE_CANCELLED,
     WAIT_STATE_PENDING,
     WAIT_STATE_WOKEN,
+    BlobCommandScope,
     BlobReferenceClient,
     BlobReferenceError,
     ChannelClient,
@@ -36,11 +37,13 @@ from nlos_sdk import (  # noqa: E402
     LlmChatTurn,
     LlmGatewayClient,
     LlmGatewayError,
+    LlmUsage,
     OperationClient,
     OperationControlError,
     OperationReference,
     SABI_V1_CHANNELS,
     ServiceDirectoryClient,
+    ServiceRequirement,
     SessionIdentity,
     ToolSandboxClient,
     ToolSandboxError,
@@ -55,7 +58,8 @@ _SEQ = 0
 
 def _daemon_binary() -> Path:
     exe_suffix = ".exe" if sys.platform == "win32" else ""
-    binary = ROOT / "target" / "debug" / f"system-control-daemon{exe_suffix}"
+    target_root = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+    binary = target_root / "debug" / f"system-control-daemon{exe_suffix}"
     if not binary.exists():
         print("[sabi_v1_1_python] building system-control-daemon...", flush=True)
         subprocess.run(
@@ -98,6 +102,7 @@ async def _start_daemon(
     auth_endpoint: str,
     plain_endpoint: str,
     seed_file: Path,
+    extra_args: list[str] | None = None,
 ) -> tuple[asyncio.subprocess.Process, bytes]:
     process = await asyncio.create_subprocess_exec(
         str(binary),
@@ -109,6 +114,7 @@ async def _start_daemon(
         plain_endpoint,
         "--identity-key-file",
         str(seed_file),
+        *(extra_args or []),
         cwd=ROOT,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -235,6 +241,231 @@ async def _assert_oversized_frame_rejected(
             raise AssertionError("oversized 1 MiB wire frame was not rejected")
     finally:
         await rpc.close()
+
+
+def _probe_scope() -> BlobCommandScope:
+    """Well-formed ADR-0028 scope whose source capability is not session-registered."""
+
+    return BlobCommandScope(
+        workspace_id=b"\x09" * 16,
+        namespace_id=b"\x08" * 16,
+        workspace_revision=1,
+        source_capability_id=b"\x53" * 16,
+        source_capability_generation=1,
+        issued_at_ms=1_700_000_000_000,
+    )
+
+
+def _mounted_daemon_args(root: Path, seed_file: Path) -> list[str]:
+    host = root / "wasm-host"
+    host.write_bytes(b"not-executed")
+    host.chmod(0o755)
+    artifact = root / "tool.wasm"
+    artifact.write_bytes(b"\0asm")
+    workspace = root / "workspace"
+    workspace.mkdir()
+    manifest = root / "tools.manifest"
+    manifest.write_text(
+        "registration 00112233445566778899aabbccddeeff "
+        "0102030405060708090a0b0c0d0e0f10 1\n"
+        f"artifact {artifact}\n"
+        "tool echo run 1 1\n",
+        encoding="utf-8",
+    )
+    return [
+        "--operator-key-file",
+        str(seed_file),
+        "--enable-llm-gateway",
+        "--wasm-sandbox-host",
+        str(host),
+        "--tool-registry-manifest",
+        str(manifest),
+        "--workspace-root",
+        str(workspace),
+        "--workspace-id",
+        "09" * 16,
+        "--workspace-namespace",
+        "08" * 16,
+        "--workspace-revision",
+        "1",
+    ]
+
+
+async def _expect_service_error(coro, expected_type, detail_substring: str) -> str:
+    try:
+        await coro
+    except expected_type as err:
+        assert err.code == _env_pb.SABI_ERROR_CODE_RIGHTS, (err.code, err.detail)
+        assert not err.is_retryable
+        assert detail_substring in err.detail, err.detail
+        return err.detail
+    raise AssertionError(
+        f"expected {expected_type.__name__} containing {detail_substring!r}"
+    )
+
+
+async def _assert_mounted_eight_channels(binary: Path, tmp_path: Path) -> None:
+    """Live daemon with all three v1.1 mounts, exercised by the Python SDK.
+
+    Directory negotiation must offer all eight daemon channels. Frozen
+    channel/wait/operation calls still succeed. The three new channels are
+    mounted and then fail closed: there is no wire API that registers a
+    service capability slot, provisions an LLM account, or registers a child
+    session, and the embedded price table is empty.
+    """
+
+    state_dir = tmp_path / "mounted-state"
+    state_dir.mkdir()
+    seed_file, signer = _write_seed_file(tmp_path, "mounted.seed")
+    auth_endpoint = _endpoint(tmp_path, "mounted-auth")
+    plain_endpoint = _endpoint(tmp_path, "mounted-plain")
+    daemon, principal_id = await _start_daemon(
+        binary,
+        state_dir,
+        auth_endpoint,
+        plain_endpoint,
+        seed_file,
+        _mounted_daemon_args(tmp_path, seed_file),
+    )
+    try:
+        identity = SessionIdentity(
+            principal_id=principal_id,
+            application_id=b"\x22" * 16,
+            process_id=b"\x33" * 16,
+        )
+        rpc = await connect_authenticated(auth_endpoint, signer, identity.principal_id)
+        try:
+            common_kwargs = {
+                "principal_id": identity.principal_id,
+                "application_id": identity.application_id,
+                "process_id": identity.process_id,
+                "process_generation": identity.process_generation,
+            }
+            directory = ServiceDirectoryClient(rpc, **common_kwargs)
+            requirements = [
+                ServiceRequirement("system_control", "nlos.sabi.SystemControl", 1, 0),
+                ChannelClient.service_requirement(),
+                WaitClient.service_requirement(),
+                OperationClient.service_requirement(),
+                ServiceRequirement(
+                    "service_directory", "nlos.sabi.ServiceDirectory", 1, 0
+                ),
+                LlmGatewayClient.service_requirement(),
+                ToolSandboxClient.service_requirement(),
+                BlobReferenceClient.service_requirement(),
+            ]
+            offered = []
+            for requirement in requirements:
+                binding = await directory.negotiate(requirement)
+                assert binding.candidate.service == requirement.service
+                offered.append(requirement.service)
+            assert len(offered) == 8
+
+            channels = ChannelClient(rpc, **common_kwargs)
+            waits = WaitClient(rpc, **common_kwargs)
+            operations = OperationClient(rpc, **common_kwargs)
+            created = await channels.create_channel(64 * 1024)
+            assert len(created.channel_id) == 16
+            listed = await waits.list_waits(created.channel_id)
+            assert listed.waits == ()
+            missing = OperationReference(secrets.token_bytes(16), 1)
+            try:
+                await operations.query(missing)
+            except OperationControlError as err:
+                assert err.code == _env_pb.SABI_ERROR_CODE_NOT_FOUND, err.code
+            else:
+                raise AssertionError("mounted daemon returned an operation for a random id")
+
+            # The SDK default slot is a control-plane handle. Service sessions
+            # start empty, so presenting it is denied before the method runs.
+            # An explicit empty list is "no service capability".
+            no_service_capability = {**common_kwargs, "capability_handles": ()}
+            llm = LlmGatewayClient(rpc, **no_service_capability)
+            tools = ToolSandboxClient(rpc, **no_service_capability)
+            blobs = BlobReferenceClient(
+                rpc,
+                command_signer=signer,
+                command_scope=_probe_scope(),
+                **no_service_capability,
+            )
+            unsigned = BlobReferenceClient(rpc, **common_kwargs)
+            deadline = default_deadline_monotonic_ns()
+            try:
+                await unsigned.mint_reference(
+                    "probe.bin",
+                    hashlib.sha256(b"probe").digest(),
+                    5,
+                    recipient_principal_id=identity.principal_id,
+                )
+            except CommonSemanticsError as err:
+                assert err.code == "MISSING_COMMAND_PROOF", err.code
+            else:
+                raise AssertionError("unsigned mint left the client")
+
+            account = await _expect_service_error(
+                llm.query_budget(),
+                LlmGatewayError,
+                "no provisioned account",
+            )
+            await _expect_service_error(
+                llm.chat(
+                    "local-qwen",
+                    [LlmChatTurn("user", "ping")],
+                    idempotency_key=secrets.token_bytes(16),
+                    deadline_monotonic_ns=deadline,
+                ),
+                LlmGatewayError,
+                "no provisioned account",
+            )
+            await _expect_service_error(
+                llm.attenuate_budget(
+                    LlmUsage(api_calls=1, prompt_tokens=1, completion_tokens=1, total_tokens=2),
+                    valid_until_ms=4_102_444_800_000,
+                    idempotency_key=secrets.token_bytes(16),
+                    deadline_monotonic_ns=deadline,
+                ),
+                LlmGatewayError,
+                "no provisioned account",
+            )
+            await _expect_service_error(
+                tools.list_tools(deadline_monotonic_ns=deadline),
+                ToolSandboxError,
+                "",
+            )
+            proof = await _expect_service_error(
+                blobs.mint_reference(
+                    "probe.bin",
+                    hashlib.sha256(b"probe").digest(),
+                    5,
+                    max_reads=1,
+                    max_chunk_bytes=64,
+                    recipient_principal_id=identity.principal_id,
+                ),
+                BlobReferenceError,
+                "command proof source",
+            )
+            try:
+                await blobs.read_reference(b"\x61" * 16, 0, 32)
+            except BlobReferenceError as err:
+                assert err.code == _env_pb.SABI_ERROR_CODE_NOT_FOUND, err.detail
+                assert "unavailable" in err.detail
+            else:
+                raise AssertionError("unknown blob read succeeded")
+            await _expect_service_error(
+                blobs.release_reference(b"\x61" * 16),
+                BlobReferenceError,
+                "command proof source",
+            )
+            assert "not configured" not in account
+            assert "not configured" not in proof
+            print(
+                "[7/7] PASS mounted 8-channel negotiate; "
+                "frozen channel/wait/operation; v1.1 fail-closed with proofs"
+            )
+        finally:
+            await rpc.close()
+    finally:
+        await _stop_daemon(daemon)
 
 
 async def main() -> None:
@@ -380,12 +611,14 @@ async def main() -> None:
                     ),
                     (
                         blob_client.mint_reference(
-                            "/tmp/probe.bin",
+                            "probe.bin",
                             hashlib.sha256(b"probe").digest(),
                             5,
                             max_reads=1,
                             max_chunk_bytes=64,
                             recipient_principal_id=identity.principal_id,
+                            command_signer=signer,
+                            command_scope=_probe_scope(),
                         ),
                         BlobReferenceError,
                     ),
@@ -417,7 +650,7 @@ async def main() -> None:
                     raise AssertionError("expected MISSING_RECIPIENT_PRINCIPAL")
 
                 assert rpc.is_usable
-                print("[5/6] PASS LlmGateway/ToolSandbox/BlobReference unmounted & boundary closure")
+                print("[5/7] PASS LlmGateway/ToolSandbox/BlobReference unmounted & boundary closure")
             finally:
                 await rpc.close()
 
@@ -425,11 +658,13 @@ async def main() -> None:
             await _assert_wrong_key_rejected(auth_endpoint, principal_id)
             await _assert_unknown_major_rejected(auth_endpoint, signer, principal_id)
             await _assert_oversized_frame_rejected(auth_endpoint, signer, principal_id)
-            print("[6/6] PASS wrong-key, unknown-major, and oversize-frame boundaries")
+            print("[6/7] PASS wrong-key, unknown-major, and oversize-frame boundaries")
         finally:
             await _stop_daemon(daemon)
 
-    print("ALL 6/6 SABI v1.1 CONFORMANCE CASES PASSED")
+        await _assert_mounted_eight_channels(binary, tmp_path)
+
+    print("ALL 7/7 SABI v1.1 CONFORMANCE CASES PASSED")
 
 
 if __name__ == "__main__":

@@ -94,16 +94,32 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nlos_application::ApplicationAuthority;
 use nlos_artifact::ArtifactStore;
+use nlos_capability::blob_reference::{
+    AuthorizedWorkspace, BLOB_REFERENCE_SERVICE, BlobConfig, BlobError, BlobReferenceService,
+    RootedWorkspaceOpener, WorkspaceBinding, WorkspaceResolver,
+};
+use nlos_capability::service_call::{
+    AuthorizationError, RuntimeCaller, ServiceAuthorizer, ServiceTime,
+};
 use nlos_capability::{
     CapabilityAuthority, CapabilityAuthorityError, CapabilityHandle, CapabilityIssueDecision,
     CapabilityIssueReceipt, CapabilityRecord, CapabilityRights, CapabilityTarget,
-    IssueRootCapabilityRequest, SignedIssueRootCapabilityRequest, issue_root_command_message,
+    DelegateCapabilityRequest, IssueRootCapabilityRequest, SignedDelegateCapabilityRequest,
+    SignedIssueRootCapabilityRequest, delegate_command_message, issue_root_command_message,
 };
 use nlos_channel::{ChannelAuthority, ChannelAuthorityError};
 use nlos_clock::{AuthorityClock, AuthorityClockError};
 use nlos_commit_coordinator::{
     RecoveryWorkerConfig, RecoveryWorkerHealth, RecoveryWorkerStartError,
     TaskAuthorityCommitRecoveryWorker,
+};
+use nlos_driver_llm_http::llm_gateway::{
+    ChildSessionBinding, Gateway, GatewayConfig, GatewayError, GatewayLimits, ModelAccounting,
+    ModelPrice, PriceRegistry, SERVICE_NAME as LLM_GATEWAY_SERVICE,
+};
+use nlos_driver_llm_http::{
+    DirectKeyPoolConfig, DirectKeyPoolScheduler, DirectKeySlotConfig, KeySelectionStrategy,
+    LlmDriverError, LlmEnforcementShim, SecretCredential,
 };
 use nlos_identity::{
     BootstrapDecision, BootstrapPrincipalRequest, IdentityAuthority, IdentityAuthorityError,
@@ -137,7 +153,7 @@ use nlos_runtime::RuntimeError;
 use nlos_runtime_tokio::{TokioRuntimeAdapter, TokioRuntimeConfig};
 use nlos_schema::sabi::v1::{
     ControlCommand as SabiWireCommand, Envelope, ExchangeResponse, GetSystemControlRequest,
-    SabiErrorCode, SabiFailure, SabiRequestContext,
+    RetryDirective, SabiErrorCode, SabiFailure, SabiRequestContext, SabiResponseContext, envelope,
 };
 use nlos_search::{SearchError, SearchService};
 use nlos_semantic::{SemanticAuthority, SemanticAuthorityError};
@@ -145,8 +161,12 @@ use nlos_service_directory::SnapshotDirectory;
 use nlos_store::{SqliteOperationStore, StoreError};
 use nlos_task::{SqliteTaskAuthority, TASK_PROFILE_10K, TaskStoreError};
 use nlos_topic::{TopicAuthority, TopicAuthorityError};
-use nlos_types::{CapabilityId, Generation, IdempotencyKey, NamespaceId, ProcessId};
+use nlos_types::{
+    ApplicationId, CapabilityId, Generation, IdempotencyKey, NamespaceId, PrincipalId, ProcessId,
+    SessionId, WorkspaceId,
+};
 use nlos_wait::{WaitAuthority, WaitAuthorityError};
+use nlos_wasm_sandbox::tool_service::{SERVICE_NAME as TOOL_SANDBOX_SERVICE, ToolServiceClock};
 use sha2::{Digest, Sha256};
 
 use ed25519_dalek::Signer as _;
@@ -383,6 +403,9 @@ pub enum DaemonError {
     /// The W82-A directory snapshot rejected the daemon's own five-service
     /// registration set (duplicate bindings, bounds, or name validation).
     Directory(nlos_service_directory::RegistrationError),
+    /// An ADR-0028 v1.1 service mount was requested but its host
+    /// configuration was rejected. Unconfigured services stay absent.
+    ServiceMount(String),
 }
 
 impl fmt::Display for DaemonError {
@@ -415,6 +438,7 @@ impl fmt::Display for DaemonError {
             Self::OperatorKeyFile(error) => write!(formatter, "{error}"),
             Self::Capability(error) => write!(formatter, "operator root issuance: {error}"),
             Self::Directory(error) => write!(formatter, "directory snapshot: {error}"),
+            Self::ServiceMount(reason) => write!(formatter, "service mount: {reason}"),
         }
     }
 }
@@ -443,7 +467,7 @@ impl Error for DaemonError {
             Self::Handshake(error) => Some(error),
             Self::Worker(error) => Some(error),
             Self::MaterializationDriver(error) => Some(error),
-            Self::KeyFile(_) => None,
+            Self::KeyFile(_) | Self::ServiceMount(_) => None,
             Self::OperatorKeyFile(error) => Some(error),
             Self::Capability(error) => Some(error),
             Self::Directory(error) => Some(error),
@@ -490,6 +514,78 @@ pub struct DaemonOptions {
     /// Default [`DAEMON_CONNECTION_IDLE_TIMEOUT`]; must be non-zero (the
     /// serve primitive rejects zero as invalid config).
     pub connection_idle_timeout: Duration,
+    /// ADR-0028 llm gateway mount. Disabled is the fail-closed default.
+    /// [`LlmGatewayMode::Embedded`] is for in-process tests; the CLI only
+    /// selects [`LlmGatewayMode::Discover`].
+    pub llm_gateway: LlmGatewayMode,
+    /// Absolute wasm host. Together with [`Self::tool_registry_manifest`]
+    /// this mounts `tool_sandbox`. Neither path is discovered from `PATH`.
+    pub wasm_sandbox_host: Option<PathBuf>,
+    /// Static tool registry manifest. Required when a wasm host is set.
+    pub tool_registry_manifest: Option<PathBuf>,
+    /// One managed-local workspace for `blob_reference`.
+    pub workspace: Option<WorkspaceMount>,
+    /// When set, delegate purpose-bound service capabilities from the
+    /// purpose-unbound operator root and copy them into that principal's
+    /// new sessions. Unset stays fail-closed: the root itself is never
+    /// inserted into a session slot.
+    pub provision_service_capabilities: bool,
+    /// When set, the first authenticated `llm_gateway` call from the
+    /// operator principal opens a host-limited root account for that
+    /// caller's application. Other principals stay unprovisioned.
+    pub provision_llm_root_account: bool,
+    /// Exact model ids installed in the gateway price table. Empty keeps
+    /// `llm_chat` fail-closed.
+    pub llm_priced_models: Vec<String>,
+    /// One managed child of the operator, registered before any socket
+    /// request. `attenuate_budget` selectors only look this up. An absent
+    /// value never becomes a child account.
+    pub llm_child_session: Option<LlmChildSessionSpec>,
+}
+
+/// Host-chosen identity of one managed LLM child session.
+///
+/// The principal is always the operator that owns the root account. The
+/// application, process, generation, and session come from this spec, never
+/// from an `attenuate_budget` selector.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LlmChildSessionSpec {
+    /// Application the parent caller must also present.
+    pub application: ApplicationId,
+    /// Process incarnation the child connection presents.
+    pub process: ProcessId,
+    /// Generation of [`Self::process`].
+    pub process_generation: Generation,
+    /// Session id the daemon adopts for that process incarnation.
+    pub session: SessionId,
+}
+
+/// How the daemon obtains the llm enforcement shim.
+#[derive(Clone, Debug, Default)]
+pub enum LlmGatewayMode {
+    /// Do not mount `llm_gateway`.
+    #[default]
+    Disabled,
+    /// Discover a key pool. Failure fails assembly.
+    Discover {
+        /// Optional key-pool config path. `None` uses the shim's default lookup.
+        keypool_config: Option<PathBuf>,
+    },
+    /// Synthetic in-process credential. Not selected by the production CLI.
+    Embedded,
+}
+
+/// Host-configured workspace root for the blob reference service.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorkspaceMount {
+    /// Directory the daemon opens with ambient authority after rejecting symlinks.
+    pub root: PathBuf,
+    /// Workspace id presented by signed commands.
+    pub workspace: WorkspaceId,
+    /// Exact namespace of this workspace.
+    pub namespace: NamespaceId,
+    /// Workspace revision.
+    pub revision: Generation,
 }
 
 impl DaemonOptions {
@@ -505,6 +601,14 @@ impl DaemonOptions {
             worker_config: RecoveryWorkerConfig::default(),
             driver_config: MaterializationDriverConfig::default(),
             connection_idle_timeout: DAEMON_CONNECTION_IDLE_TIMEOUT,
+            llm_gateway: LlmGatewayMode::Disabled,
+            wasm_sandbox_host: None,
+            tool_registry_manifest: None,
+            workspace: None,
+            provision_service_capabilities: false,
+            provision_llm_root_account: false,
+            llm_priced_models: Vec::new(),
+            llm_child_session: None,
         }
     }
 
@@ -570,6 +674,78 @@ impl DaemonOptions {
     #[must_use]
     pub const fn with_connection_idle_timeout(mut self, idle_timeout: Duration) -> Self {
         self.connection_idle_timeout = idle_timeout;
+        self
+    }
+
+    /// Mounts `llm_gateway` by discovering a key pool. Discovery failure
+    /// fails assembly.
+    #[must_use]
+    pub fn with_llm_gateway_discover(mut self, keypool_config: Option<PathBuf>) -> Self {
+        self.llm_gateway = LlmGatewayMode::Discover { keypool_config };
+        self
+    }
+
+    /// Mounts `llm_gateway` with a synthetic in-process credential.
+    ///
+    /// The production CLI does not call this. Chat stays fail-closed until a
+    /// price table is configured; query and attenuate still use the journal.
+    #[must_use]
+    pub fn with_embedded_llm_gateway(mut self) -> Self {
+        self.llm_gateway = LlmGatewayMode::Embedded;
+        self
+    }
+
+    /// Sets the explicit wasm host. A manifest is also required.
+    #[must_use]
+    pub fn with_wasm_sandbox_host(mut self, path: impl Into<PathBuf>) -> Self {
+        self.wasm_sandbox_host = Some(path.into());
+        self
+    }
+
+    /// Sets the static tool registry manifest.
+    #[must_use]
+    pub fn with_tool_registry_manifest(mut self, path: impl Into<PathBuf>) -> Self {
+        self.tool_registry_manifest = Some(path.into());
+        self
+    }
+
+    /// Mounts `blob_reference` on one managed-local workspace.
+    #[must_use]
+    pub fn with_workspace(mut self, workspace: WorkspaceMount) -> Self {
+        self.workspace = Some(workspace);
+        self
+    }
+
+    /// Delegates ADR-0028 service capabilities from the operator root into
+    /// the operator principal's session slots. Requires an operator key and
+    /// a purpose-unbound root.
+    #[must_use]
+    pub const fn with_provision_service_capabilities(mut self) -> Self {
+        self.provision_service_capabilities = true;
+        self
+    }
+
+    /// Opens an LLM root account for each application of the operator
+    /// principal on first authenticated gateway use.
+    #[must_use]
+    pub const fn with_provision_llm_root_account(mut self) -> Self {
+        self.provision_llm_root_account = true;
+        self
+    }
+
+    /// Adds one model to the gateway price table. Rates are the host's
+    /// fixed demonstration schedule, not a client-supplied price.
+    #[must_use]
+    pub fn with_llm_priced_model(mut self, model: impl Into<String>) -> Self {
+        self.llm_priced_models.push(model.into());
+        self
+    }
+
+    /// Registers one managed child of the operator before the daemon accepts
+    /// calls. Later wire selectors can name this child. They cannot create it.
+    #[must_use]
+    pub const fn with_llm_child_session(mut self, child: LlmChildSessionSpec) -> Self {
+        self.llm_child_session = Some(child);
         self
     }
 
@@ -1144,6 +1320,18 @@ fn arm_unwired(arm: &'static str) -> SabiFailure {
     }
 }
 
+/// One purpose-bound capability the daemon delegated from the operator root
+/// and will copy into that principal's sessions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProvisionedServiceCapability {
+    /// Wire service name (`llm_gateway`, `tool_sandbox`, or `blob_reference`).
+    pub service: &'static str,
+    /// Session-local slot index. Never a capability id.
+    pub slot: u64,
+    /// Authority handle resolved from that slot.
+    pub handle: CapabilityHandle,
+}
+
 /// Outcome of the ADR-0022 operator root-issuance step: the durable decision
 /// the capability authority returned (`replayed` distinguishes a restart
 /// replay from a first issuance; both carry the same authority-record and
@@ -1221,10 +1409,28 @@ pub struct SystemControlDaemon {
     pub desktop_surface: Arc<InMemoryDesktopControlSurface>,
     /// Stage D single-node cell topology and lease inspector seam (`IPC-D7`).
     pub cell_inspector: Arc<LocalSingleNodeCellInspector>,
-    /// Immutable `ServiceDirectory` snapshot of the daemon's five-service
-    /// offering (W82-A, `L-011`): every frozen service bound to both local
-    /// endpoints; assembled once, served by every `negotiate` round.
+    /// Immutable `ServiceDirectory` snapshot of the daemon's mounted
+    /// services (W82-A plus any configured ADR-0028 v1.1 channel).
     pub directory: Arc<SnapshotDirectory>,
+    /// ADR-0028 authorizer. Present when a v1.1 service or the operator root
+    /// opened the capability authority.
+    pub service_authorizer: Option<Arc<crate::service_auth::AuthorityServiceAuthorizer>>,
+    /// Mounted `llm_gateway`. Absent requests fail closed.
+    pub llm_gateway_plane: Option<Arc<crate::llm_gateway_control::LlmGatewayControlPlane>>,
+    /// Host-registered managed child of the operator. Wire selectors only
+    /// look this entry up.
+    llm_child_session: Option<LlmChildSessionSpec>,
+    /// Mounted `tool_sandbox`. Absent requests fail closed.
+    pub tool_sandbox: Option<Arc<crate::tool_sandbox_control::ToolSandboxControl>>,
+    /// Mounted `blob_reference`. Absent requests fail closed.
+    pub blob_reference: Option<Arc<BlobReferenceService>>,
+    /// Purpose-bound capabilities delegated for the operator principal.
+    /// Empty unless [`DaemonOptions::provision_service_capabilities`] ran.
+    pub provisioned_service_capabilities: Vec<ProvisionedServiceCapability>,
+    provisioned_holder: Option<PrincipalId>,
+    provisioned_slots: BTreeMap<u64, CapabilityHandle>,
+    service_registrations: Mutex<BTreeMap<u64, CapabilityHandle>>,
+    service_sessions: Mutex<BTreeMap<ServiceSessionKey, Arc<crate::service_auth::ServiceSession>>>,
     /// Connection idle budget handed to the persistent serving loops.
     pub connection_idle_timeout: Duration,
     /// In-process supervisor pid registry behind the kill arm's platform
@@ -1299,6 +1505,131 @@ impl SystemControlDaemon {
     ) -> nlos_schema::sabi::v1::Envelope {
         ChannelControlService::new(self.channel.as_ref(), AllowAllChannelControlAuthorizer)
             .handle_for_ipc(request, now_monotonic_ns, now_wall_ms)
+    }
+
+    /// READY-line summary of host-provisioned service capabilities.
+    ///
+    /// The form is `none` or `service:slot:capability_id:generation` entries
+    /// separated by commas. The slot is an index. The capability id is the
+    /// authority id a blob command proof must name.
+    #[must_use]
+    pub fn service_capability_summary(&self) -> String {
+        if self.provisioned_service_capabilities.is_empty() {
+            return "none".to_owned();
+        }
+        self.provisioned_service_capabilities
+            .iter()
+            .map(|capability| {
+                format!(
+                    "{}:{}:{}:{}",
+                    capability.service,
+                    capability.slot,
+                    hex(capability.handle.capability_id.as_bytes()),
+                    capability.handle.generation.get()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// READY-line summary of the host-registered LLM child, or `none`.
+    #[must_use]
+    pub fn llm_child_summary(&self) -> String {
+        let Some(child) = self.llm_child_session else {
+            return "none".to_owned();
+        };
+        format!(
+            "{}:{}:{}:{}",
+            hex(child.application.as_bytes()),
+            hex(child.process.as_bytes()),
+            child.process_generation.get(),
+            hex(child.session.as_bytes())
+        )
+    }
+
+    /// Copies one host-managed capability into the session slot table.
+    ///
+    /// The slot is an index, never a capability id. Slot 0 is denied. The
+    /// registration is applied to every live service session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthorizationError::Denied`] for slot 0 or a poisoned lock.
+    pub fn register_service_capability_slot(
+        &self,
+        slot: u64,
+        handle: CapabilityHandle,
+    ) -> Result<(), AuthorizationError> {
+        if slot == 0 {
+            return Err(AuthorizationError::Denied);
+        }
+        let mut registrations = self
+            .service_registrations
+            .lock()
+            .map_err(|_| AuthorizationError::Denied)?;
+        registrations.insert(slot, handle);
+        let sessions = self
+            .service_sessions
+            .lock()
+            .map_err(|_| AuthorizationError::Denied)?;
+        for session in sessions.values() {
+            session.register_slot(slot, handle)?;
+        }
+        Ok(())
+    }
+
+    /// Registers a host-provisioned llm root route.
+    ///
+    /// # Errors
+    ///
+    /// Returns a static reason when `llm_gateway` is not mounted.
+    pub fn register_llm_root_account(
+        &self,
+        principal: PrincipalId,
+        application: ApplicationId,
+        namespace: NamespaceId,
+        account: nlos_driver_llm_http::llm_gateway::GatewayAccountBinding,
+    ) -> Result<(), &'static str> {
+        let Some(plane) = self.llm_gateway_plane.as_ref() else {
+            return Err("llm gateway is not configured");
+        };
+        plane.register_root_account(principal, application, namespace, account);
+        Ok(())
+    }
+
+    /// Registers one managed child session. The daemon overwrites
+    /// `stable_identity` and clears `delegated`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a static reason when `llm_gateway` is not mounted.
+    pub fn register_llm_child_session(
+        &self,
+        binding: nlos_driver_llm_http::llm_gateway::ChildSessionBinding,
+    ) -> Result<(), &'static str> {
+        let Some(plane) = self.llm_gateway_plane.as_ref() else {
+            return Err("llm gateway is not configured");
+        };
+        plane.register_child_session(binding);
+        Ok(())
+    }
+
+    /// Records an explicit parent-to-child delegation edge.
+    ///
+    /// # Errors
+    ///
+    /// Returns a static reason when `llm_gateway` is not mounted.
+    pub fn register_llm_delegation(
+        &self,
+        parent: PrincipalId,
+        parent_application: ApplicationId,
+        child: RuntimeCaller,
+    ) -> Result<(), &'static str> {
+        let Some(plane) = self.llm_gateway_plane.as_ref() else {
+            return Err("llm gateway is not configured");
+        };
+        plane.register_delegation(parent, parent_application, child);
+        Ok(())
     }
 
     /// Registers one supervisor-observed OS pid mapping for an
@@ -1725,10 +2056,43 @@ pub fn assemble(
     let auth_socket_path = options.auth_socket_path();
     let plain_socket_path = options.plain_socket_path();
 
-    let identity =
-        IdentityAuthority::open(options.root.join("identity")).map_err(DaemonError::Identity)?;
-    let bootstrapped_principal_hex = assemble_identity_bootstrap(&identity, &options)?;
-    let (capabilities, operator_root) = assemble_operator_root(&identity, &options)?;
+    validate_service_mounts(&options)?;
+    let identity = Arc::new(
+        IdentityAuthority::open(options.root.join("identity")).map_err(DaemonError::Identity)?,
+    );
+    let bootstrapped_principal_hex = assemble_identity_bootstrap(identity.as_ref(), &options)?;
+    let (mut capabilities, operator_root) = assemble_operator_root(identity.as_ref(), &options)?;
+    if capabilities.is_none() && service_mount_requested(&options) {
+        capabilities = Some(Arc::new(
+            CapabilityAuthority::open(options.root.join("capability"))
+                .map_err(DaemonError::Capability)?,
+        ));
+    }
+    let authorizer = capabilities.as_ref().map(|authority| {
+        Arc::new(crate::service_auth::AuthorityServiceAuthorizer::new(
+            Arc::clone(authority),
+        ))
+    });
+    let llm_root_holder = llm_root_holder(&options, operator_root.as_ref())?;
+    let mounted = mount_v11_services(
+        &options,
+        &identity,
+        authorizer,
+        capabilities.as_ref(),
+        llm_root_holder,
+    )?;
+    let provisioned_service_capabilities = if options.provision_service_capabilities {
+        provision_operator_service_capabilities(
+            identity.as_ref(),
+            capabilities.as_ref(),
+            operator_root.as_ref(),
+            &options,
+        )?
+    } else {
+        Vec::new()
+    };
+    let (provisioned_holder, provisioned_slots) =
+        provisioned_slot_table(&provisioned_service_capabilities, operator_root.as_ref());
     let clock = AuthorityClock::open(options.root.join("clock")).map_err(DaemonError::Clock)?;
     let clock = Arc::new(clock);
     let tasks = Arc::new(
@@ -1816,9 +2180,14 @@ pub fn assemble(
     // immutable, consistent offering.
     let directory = Arc::new(
         SnapshotDirectory::new(
-            crate::auth::directory_control::daemon_registrations(
+            crate::auth::directory_control::daemon_registrations_with_mounts(
                 &auth_socket_path,
                 &plain_socket_path,
+                crate::auth::directory_control::V11DirectoryMounts {
+                    llm_gateway: mounted.llm.is_some(),
+                    tool_sandbox: mounted.tools.is_some(),
+                    blob_reference: mounted.blobs.is_some(),
+                },
             )
             .map_err(DaemonError::Directory)?,
         )
@@ -1834,7 +2203,7 @@ pub fn assemble(
         bootstrapped_principal_hex,
         capabilities,
         operator_root,
-        identity: Arc::new(identity),
+        identity,
         clock,
         tasks,
         artifacts,
@@ -1853,6 +2222,16 @@ pub fn assemble(
         desktop_surface: Arc::new(InMemoryDesktopControlSurface::default()),
         cell_inspector: Arc::new(LocalSingleNodeCellInspector::default()),
         directory,
+        service_authorizer: mounted.authorizer,
+        llm_gateway_plane: mounted.llm,
+        llm_child_session: options.llm_child_session,
+        tool_sandbox: mounted.tools,
+        blob_reference: mounted.blobs,
+        provisioned_service_capabilities,
+        provisioned_holder,
+        provisioned_slots,
+        service_registrations: Mutex::new(BTreeMap::new()),
+        service_sessions: Mutex::new(BTreeMap::new()),
         connection_idle_timeout: options.connection_idle_timeout,
         supervisor_registry: SupervisorPidRegistry::new(),
         capability_workers: Mutex::new(BTreeMap::new()),
@@ -1949,13 +2328,16 @@ pub async fn serve_authenticated_endpoint(
                     move |validated| {
                         let daemon = Arc::clone(&daemon);
                         async move {
-                            Ok(OutboundResponse::Typed(ExchangeResponse {
-                                envelope: Some(round_response(
+                        Ok(OutboundResponse::Typed(ExchangeResponse {
+                            envelope: Some(
+                                round_response(
                                     daemon.as_ref(),
                                     Some(verified),
                                     validated.envelope(),
-                                )),
-                            }))
+                                )
+                                .await,
+                            ),
+                        }))
                         }
                     }
                 },
@@ -2054,11 +2436,9 @@ pub async fn serve_plain_endpoint(
                     let daemon = Arc::clone(&daemon_round);
                     async move {
                         Ok(OutboundResponse::Typed(ExchangeResponse {
-                            envelope: Some(round_response(
-                                daemon.as_ref(),
-                                None,
-                                validated.envelope(),
-                            )),
+                            envelope: Some(
+                                round_response(daemon.as_ref(), None, validated.envelope()).await,
+                            ),
                         }))
                     }
                 },
@@ -2085,18 +2465,70 @@ pub async fn serve_plain_endpoint(
     while sessions.join_next().await.is_some() {}
 }
 
-/// Builds one round's full handler stack and dispatches one request through
-/// the five-way projection (W82-A). Called ONCE PER EXCHANGE on purpose: the
-/// composite executor snapshots the supervisor pid map at construction (a
-/// registration made between two exchanges is observed by the next round's
-/// kill arm), `monotonic_now_ns()` is re-read for the deadline freshness
-/// gate, and no per-connection state can go stale. `authenticated` carries
-/// the connection's verified principal for the wait face's mutation
-/// idempotency binding (`None` on the plain endpoint's local trust domain).
-fn round_response(
+/// Builds one round's full handler stack and dispatches one request.
+///
+/// The three ADR-0028 service names are claimed before the frozen five-way
+/// projection. An unconfigured name is `NOT_SUPPORTED` even without a
+/// handshake. A configured name on the plain endpoint is `RIGHTS`. Called
+/// ONCE PER EXCHANGE on purpose: the composite executor snapshots the
+/// supervisor pid map at construction, `monotonic_now_ns()` is re-read for
+/// the deadline freshness gate, and no per-connection state can go stale.
+/// `authenticated` carries the connection's verified principal for the wait
+/// face's mutation idempotency binding (`None` on the plain endpoint).
+async fn round_response(
     daemon: &SystemControlDaemon,
     authenticated: Option<VerifiedPrincipalHandshake>,
     request: &Envelope,
+) -> Envelope {
+    let principal = authenticated.map(VerifiedPrincipalHandshake::principal_id);
+    dispatch_round(daemon, principal, authenticated, request).await
+}
+
+/// In-process dispatch. `principal` is the host-authenticated identity.
+///
+/// The socket path derives that identity from [`VerifiedPrincipalHandshake`].
+/// This entry does not invent a handshake, so the wait face stays on the
+/// plain binding; v1.1 services still require the supplied principal.
+pub async fn dispatch_exchange(
+    daemon: &SystemControlDaemon,
+    principal: Option<PrincipalId>,
+    request: &Envelope,
+) -> Envelope {
+    dispatch_round(daemon, principal, None, request).await
+}
+
+async fn dispatch_round(
+    daemon: &SystemControlDaemon,
+    principal: Option<PrincipalId>,
+    authenticated: Option<VerifiedPrincipalHandshake>,
+    request: &Envelope,
+) -> Envelope {
+    if let Some(response) = v11_response(daemon, principal, request).await {
+        return response;
+    }
+    let tool_session =
+        if request.service == crate::auth::operation_control::OPERATION_CONTROL_SERVICE {
+            principal.and_then(|principal| open_service_session(daemon, principal, request).ok())
+        } else {
+            None
+        };
+    let tool_bridge = match (daemon.tool_sandbox.as_ref(), tool_session.as_ref()) {
+        (Some(tools), Some(session)) => Some(crate::tool_sandbox_control::MountedToolBridge::new(
+            tools, session,
+        )),
+        _ => None,
+    };
+    let bridge = tool_bridge
+        .as_ref()
+        .map(|bridge| bridge as &dyn crate::auth::operation_control::ToolOperationBridge);
+    five_way_response(daemon, authenticated, request, bridge)
+}
+
+fn five_way_response(
+    daemon: &SystemControlDaemon,
+    authenticated: Option<VerifiedPrincipalHandshake>,
+    request: &Envelope,
+    tool_bridge: Option<&dyn crate::auth::operation_control::ToolOperationBridge>,
 ) -> Envelope {
     let plans = PlanAuthorityTaskNodeSource::new(&daemon.plans);
     let fibers = TokioExecutionFiberSource::new(&daemon.runtime);
@@ -2126,7 +2558,10 @@ fn round_response(
         Some(verified) => DaemonWaitControl::authenticated(&daemon.waits, verified),
         None => DaemonWaitControl::plain(&daemon.waits),
     };
-    let operation = OperationControlService::new(&daemon.operations);
+    let operation = match tool_bridge {
+        Some(bridge) => OperationControlService::new(&daemon.operations).with_tool_bridge(bridge),
+        None => OperationControlService::new(&daemon.operations),
+    };
     let directory = ServiceDirectorySurface::from_snapshot((*daemon.directory).clone());
     serve_validated_with_control_services(
         &control,
@@ -2315,6 +2750,189 @@ fn assemble_operator_root(
         }
         None => Ok((None, None)),
     }
+}
+
+struct ServiceCapabilitySpec {
+    service: &'static str,
+    slot: u64,
+    purpose: [u8; 32],
+    rights: CapabilityRights,
+    namespace: NamespaceId,
+}
+
+const LLM_SERVICE_RIGHTS: CapabilityRights = CapabilityRights::SEMANTIC_ADJUDICATE
+    .union(CapabilityRights::SEMANTIC_APPEND)
+    .union(CapabilityRights::DELEGATE);
+const TOOL_SERVICE_RIGHTS: CapabilityRights = CapabilityRights::SEMANTIC_ADJUDICATE
+    .union(CapabilityRights::SEMANTIC_APPEND)
+    .union(CapabilityRights::SEMANTIC_RETRACT);
+const BLOB_SERVICE_RIGHTS: CapabilityRights = TOOL_SERVICE_RIGHTS;
+
+fn service_capability_specs(options: &DaemonOptions) -> Vec<ServiceCapabilitySpec> {
+    let mut specs = Vec::new();
+    if !matches!(options.llm_gateway, LlmGatewayMode::Disabled) {
+        specs.push(ServiceCapabilitySpec {
+            service: LLM_GATEWAY_SERVICE,
+            slot: crate::service_auth::SERVICE_CAPABILITY_SLOT_LLM_GATEWAY,
+            purpose: crate::service_auth::PURPOSE_SERVICE_LLM_GATEWAY,
+            rights: LLM_SERVICE_RIGHTS,
+            namespace: NamespaceId::from_bytes([0; 16]),
+        });
+    }
+    if options.wasm_sandbox_host.is_some() {
+        specs.push(ServiceCapabilitySpec {
+            service: TOOL_SANDBOX_SERVICE,
+            slot: crate::service_auth::SERVICE_CAPABILITY_SLOT_TOOL_SANDBOX,
+            purpose: crate::service_auth::PURPOSE_SERVICE_TOOL_SANDBOX,
+            rights: TOOL_SERVICE_RIGHTS,
+            namespace: NamespaceId::from_bytes([0; 16]),
+        });
+    }
+    if let Some(workspace) = &options.workspace {
+        specs.push(ServiceCapabilitySpec {
+            service: crate::blob_control::SERVICE_NAME,
+            slot: crate::service_auth::SERVICE_CAPABILITY_SLOT_BLOB_REFERENCE,
+            purpose: crate::service_auth::PURPOSE_SERVICE_BLOB_REFERENCE,
+            rights: BLOB_SERVICE_RIGHTS,
+            namespace: workspace.namespace,
+        });
+    }
+    specs
+}
+
+fn provisioned_slot_table(
+    capabilities: &[ProvisionedServiceCapability],
+    operator_root: Option<&OperatorRootIssuance>,
+) -> (Option<PrincipalId>, BTreeMap<u64, CapabilityHandle>) {
+    if capabilities.is_empty() {
+        return (None, BTreeMap::new());
+    }
+    let mut slots = BTreeMap::new();
+    for capability in capabilities {
+        slots.insert(capability.slot, capability.handle);
+    }
+    (operator_root.map(|issuance| issuance.record.holder), slots)
+}
+
+/// Delegates one purpose-bound child per mounted v1.1 service from the
+/// purpose-unbound operator root. The unbound root is not registered.
+///
+/// # Errors
+///
+/// Returns [`DaemonError::ServiceMount`] when the root cannot delegate into
+/// the service purposes, and [`DaemonError::Capability`] when delegation is
+/// rejected.
+fn provision_operator_service_capabilities(
+    identity: &IdentityAuthority,
+    capabilities: Option<&Arc<CapabilityAuthority>>,
+    operator_root: Option<&OperatorRootIssuance>,
+    options: &DaemonOptions,
+) -> Result<Vec<ProvisionedServiceCapability>, DaemonError> {
+    let specs = service_capability_specs(options);
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(authority) = capabilities else {
+        return Err(DaemonError::ServiceMount(
+            "service capability provisioning requires a capability authority".to_owned(),
+        ));
+    };
+    let Some(root) = operator_root else {
+        return Err(DaemonError::ServiceMount(
+            "service capability provisioning requires an operator root".to_owned(),
+        ));
+    };
+    if root.record.purpose_digest.is_some()
+        || !root.record.rights.contains(CapabilityRights::DELEGATE)
+    {
+        return Err(DaemonError::ServiceMount(
+            "service capability provisioning requires a purpose-unbound operator root that can delegate"
+                .to_owned(),
+        ));
+    }
+    let Some(key_file) = options.operator_key_file.as_deref() else {
+        return Err(DaemonError::ServiceMount(
+            "service capability provisioning requires an operator key file".to_owned(),
+        ));
+    };
+    let seed = read_operator_key_seed(key_file)?;
+    let signing_key = ed25519_dalek::SigningKey::from_bytes(&seed);
+    let public_key = signing_key.verifying_key().to_bytes();
+    let binding = bootstrap_principal_for_public_key(identity, public_key)?;
+    if binding.principal_id != root.record.holder {
+        return Err(DaemonError::ServiceMount(
+            "operator root holder does not match the operator key".to_owned(),
+        ));
+    }
+    let mut provisioned = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let command = DelegateCapabilityRequest {
+            parent: root.record.handle,
+            delegator_key_id: binding.key_id,
+            recipient_key_id: binding.key_id,
+            target: CapabilityTarget::Namespace(spec.namespace),
+            rights: spec.rights,
+            purpose_digest: Some(spec.purpose),
+            valid_from_ms: OPERATOR_ROOT_VALID_FROM_MS,
+            valid_until_ms: BOOTSTRAP_KEY_VALID_UNTIL_MS,
+            delegation_depth_remaining: OPERATOR_ROOT_DELEGATION_DEPTH.saturating_sub(1),
+            call_limit: None,
+            idempotency_key: service_capability_idempotency_key(
+                public_key,
+                spec.purpose,
+                spec.namespace,
+                spec.rights,
+            ),
+            delegated_at_ms: 0,
+        };
+        let decision = authority
+            .delegate_signed(
+                identity,
+                SignedDelegateCapabilityRequest {
+                    command,
+                    signer: binding.principal_id,
+                    signature: signing_key
+                        .sign(&delegate_command_message(command))
+                        .to_bytes(),
+                },
+            )
+            .map_err(DaemonError::Capability)?;
+        let record = decision.record();
+        if record.purpose_digest != Some(spec.purpose) || record.call_limit.is_some() {
+            return Err(DaemonError::ServiceMount(
+                "delegated service capability did not keep its purpose bound".to_owned(),
+            ));
+        }
+        provisioned.push(ProvisionedServiceCapability {
+            service: spec.service,
+            slot: spec.slot,
+            handle: record.handle,
+        });
+    }
+    Ok(provisioned)
+}
+
+fn service_capability_idempotency_key(
+    public_key: [u8; 32],
+    purpose: [u8; 32],
+    namespace: NamespaceId,
+    rights: CapabilityRights,
+) -> IdempotencyKey {
+    let mut hasher = Sha256::new();
+    hasher.update(b"llmos/system-control-daemon/service-capability-idempotency/v1");
+    hasher.update(public_key);
+    hasher.update(purpose);
+    hasher.update(namespace.as_bytes());
+    hasher.update(rights.bits().to_be_bytes());
+    hasher.update(OPERATOR_ROOT_VALID_FROM_MS.to_be_bytes());
+    hasher.update(BOOTSTRAP_KEY_VALID_UNTIL_MS.to_be_bytes());
+    hasher.update([OPERATOR_ROOT_DELEGATION_DEPTH.saturating_sub(1)]);
+    let digest: [u8; 32] = hasher.finalize().into();
+    IdempotencyKey::from_bytes(
+        digest[..16]
+            .try_into()
+            .expect("SHA-256 prefix has fixed length"),
+    )
 }
 
 /// ADR-0022 operator root-issuance step: read the operator key file under
@@ -2618,4 +3236,540 @@ fn hex(bytes: &[u8]) -> String {
         let _ = write!(output, "{byte:02x}");
     }
     output
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+struct ServiceSessionKey {
+    principal: [u8; 16],
+    application: [u8; 16],
+    process: [u8; 16],
+    generation: u64,
+}
+
+enum OpenSessionError {
+    Caller,
+    Ambiguous,
+    Poisoned,
+}
+
+struct MountedServices {
+    authorizer: Option<Arc<crate::service_auth::AuthorityServiceAuthorizer>>,
+    llm: Option<Arc<crate::llm_gateway_control::LlmGatewayControlPlane>>,
+    tools: Option<Arc<crate::tool_sandbox_control::ToolSandboxControl>>,
+    blobs: Option<Arc<BlobReferenceService>>,
+}
+
+fn validate_service_mounts(options: &DaemonOptions) -> Result<(), DaemonError> {
+    match (&options.wasm_sandbox_host, &options.tool_registry_manifest) {
+        (None, None) | (Some(_), Some(_)) => {}
+        _ => {
+            return Err(DaemonError::ServiceMount(
+                "tool sandbox requires both a wasm host and a registry manifest".to_owned(),
+            ));
+        }
+    }
+    if (options.provision_service_capabilities || options.provision_llm_root_account)
+        && options.operator_key_file.is_none()
+    {
+        return Err(DaemonError::ServiceMount(
+            "service provisioning requires an operator key file".to_owned(),
+        ));
+    }
+    if options.provision_llm_root_account && matches!(options.llm_gateway, LlmGatewayMode::Disabled)
+    {
+        return Err(DaemonError::ServiceMount(
+            "llm root provisioning requires a mounted llm gateway".to_owned(),
+        ));
+    }
+    if !options.llm_priced_models.is_empty()
+        && matches!(options.llm_gateway, LlmGatewayMode::Disabled)
+    {
+        return Err(DaemonError::ServiceMount(
+            "an llm model price requires a mounted llm gateway".to_owned(),
+        ));
+    }
+    if options.llm_child_session.is_some() {
+        if matches!(options.llm_gateway, LlmGatewayMode::Disabled) {
+            return Err(DaemonError::ServiceMount(
+                "llm child registration requires a mounted llm gateway".to_owned(),
+            ));
+        }
+        if options.operator_key_file.is_none() || !options.provision_llm_root_account {
+            return Err(DaemonError::ServiceMount(
+                "llm child registration requires an operator key and llm root provisioning"
+                    .to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn service_mount_requested(options: &DaemonOptions) -> bool {
+    !matches!(options.llm_gateway, LlmGatewayMode::Disabled)
+        || options.wasm_sandbox_host.is_some()
+        || options.workspace.is_some()
+}
+
+fn service_clock() -> Arc<ToolServiceClock> {
+    Arc::new(|| {
+        let elapsed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| AuthorizationError::TimeUnavailable)?;
+        Ok(ServiceTime {
+            wall_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+            monotonic_ns: monotonic_now_ns(),
+        })
+    })
+}
+
+fn embedded_llm_shim() -> Result<LlmEnforcementShim, DaemonError> {
+    let slots = vec![DirectKeySlotConfig::new(
+        "embedded-slot",
+        "embedded",
+        SecretCredential::new("embedded-credential"),
+    )];
+    let pool = DirectKeyPoolScheduler::new(DirectKeyPoolConfig::new(
+        "http://127.0.0.1:9/v1",
+        KeySelectionStrategy::RoundRobin,
+        slots,
+    ))
+    .map_err(|error: LlmDriverError| DaemonError::ServiceMount(error.to_string()))?;
+    Ok(LlmEnforcementShim::from_direct_pool(
+        Arc::new(pool),
+        "unpriced",
+        "unpriced",
+        Vec::new(),
+    ))
+}
+
+fn llm_shim(mode: &LlmGatewayMode) -> Result<LlmEnforcementShim, DaemonError> {
+    match mode {
+        LlmGatewayMode::Disabled => Err(DaemonError::ServiceMount(
+            "llm gateway mode is disabled".to_owned(),
+        )),
+        LlmGatewayMode::Discover { keypool_config } => {
+            LlmEnforcementShim::discover(keypool_config.as_deref())
+                .map_err(|error| DaemonError::ServiceMount(error.to_string()))
+        }
+        LlmGatewayMode::Embedded => embedded_llm_shim(),
+    }
+}
+
+fn open_gateway(root: &Path, config: GatewayConfig) -> Result<Gateway, DaemonError> {
+    let open_existing = root.join("llm-gateway.wal").is_file();
+    let gateway = if open_existing {
+        Gateway::open(root, config)
+    } else {
+        Gateway::initialize(root, config)
+    };
+    gateway.map_err(|error: GatewayError| DaemonError::ServiceMount(error.to_string()))
+}
+
+#[allow(clippy::too_many_lines)]
+fn llm_root_holder(
+    options: &DaemonOptions,
+    operator_root: Option<&OperatorRootIssuance>,
+) -> Result<Option<PrincipalId>, DaemonError> {
+    if !options.provision_llm_root_account {
+        return Ok(None);
+    }
+    match operator_root {
+        Some(issuance) => Ok(Some(issuance.record.holder)),
+        None => Err(DaemonError::ServiceMount(
+            "llm root provisioning requires an operator root".to_owned(),
+        )),
+    }
+}
+
+fn register_configured_llm_child(
+    plane: &crate::llm_gateway_control::LlmGatewayControlPlane,
+    options: &DaemonOptions,
+    holder: Option<PrincipalId>,
+) -> Result<(), DaemonError> {
+    let Some(child) = options.llm_child_session else {
+        return Ok(());
+    };
+    let holder = holder.ok_or_else(|| {
+        DaemonError::ServiceMount("llm child registration requires an operator root".to_owned())
+    })?;
+    plane.register_child_session(ChildSessionBinding {
+        recipient: RuntimeCaller {
+            principal: holder,
+            application: child.application,
+            process: child.process,
+            process_generation: child.process_generation,
+            session: child.session,
+        },
+        stable_identity: [0; 16],
+        delegated: false,
+    });
+    Ok(())
+}
+
+fn gateway_prices(options: &DaemonOptions) -> Result<PriceRegistry, DaemonError> {
+    if options.llm_priced_models.is_empty() {
+        return Ok(PriceRegistry::default());
+    }
+    let prices = options.llm_priced_models.iter().map(|model| ModelPrice {
+        model: model.clone(),
+        version: 1,
+        max_output_tokens: 1_024,
+        accounting: ModelAccounting::NoReasoning,
+        prompt_microcredits_per_kilotoken: 1,
+        output_microcredits_per_kilotoken: 1,
+    });
+    PriceRegistry::new(prices)
+        .map_err(|error: GatewayError| DaemonError::ServiceMount(error.to_string()))
+}
+
+fn mount_v11_services(
+    options: &DaemonOptions,
+    identity: &Arc<IdentityAuthority>,
+    authorizer: Option<Arc<crate::service_auth::AuthorityServiceAuthorizer>>,
+    capabilities: Option<&Arc<CapabilityAuthority>>,
+    llm_root_holder: Option<PrincipalId>,
+) -> Result<MountedServices, DaemonError> {
+    if !service_mount_requested(options) {
+        return Ok(MountedServices {
+            authorizer,
+            llm: None,
+            tools: None,
+            blobs: None,
+        });
+    }
+    let Some(authorizer) = authorizer else {
+        return Err(DaemonError::ServiceMount(
+            "v1.1 services require a capability authority".to_owned(),
+        ));
+    };
+    let Some(capabilities) = capabilities else {
+        return Err(DaemonError::ServiceMount(
+            "v1.1 services require a capability authority".to_owned(),
+        ));
+    };
+    let clock = service_clock();
+    let llm = if matches!(options.llm_gateway, LlmGatewayMode::Disabled) {
+        None
+    } else {
+        let directory = options.root.join("llm-gateway");
+        fs::create_dir_all(&directory).map_err(DaemonError::Io)?;
+        let authorizer_for_gateway = Arc::clone(&authorizer);
+        let policy: Arc<dyn ServiceAuthorizer> = authorizer_for_gateway;
+        let gateway = open_gateway(
+            &directory,
+            GatewayConfig {
+                shim: llm_shim(&options.llm_gateway)?,
+                prices: gateway_prices(options)?,
+                limits: GatewayLimits::default(),
+                authorizer: Some(policy),
+                time: Arc::clone(&clock) as Arc<ToolServiceClock>,
+            },
+        )?;
+        let mut plane = crate::llm_gateway_control::LlmGatewayControlPlane::new(
+            gateway,
+            Arc::clone(&authorizer),
+        );
+        if let Some(holder) = llm_root_holder {
+            plane = plane.with_operator_root_provision(holder, BOOTSTRAP_KEY_VALID_UNTIL_MS);
+        }
+        register_configured_llm_child(&plane, options, llm_root_holder)?;
+        Some(Arc::new(plane))
+    };
+    let tools = match (
+        options.wasm_sandbox_host.as_deref(),
+        options.tool_registry_manifest.as_deref(),
+    ) {
+        (Some(host), Some(manifest)) => {
+            let manifest = fs::read_to_string(manifest).map_err(DaemonError::Io)?;
+            let journal = options.root.join("tool-operations.wal");
+            Some(Arc::new(
+                crate::tool_sandbox_control::ToolSandboxControl::open(
+                    host,
+                    &manifest,
+                    Arc::clone(capabilities),
+                    Arc::clone(&authorizer),
+                    &journal,
+                    Arc::clone(&clock),
+                )
+                .map_err(|error| DaemonError::ServiceMount(error.to_string()))?,
+            ))
+        }
+        _ => None,
+    };
+    let blobs = if let Some(workspace) = options.workspace.as_ref() {
+        let resolver: Arc<dyn WorkspaceResolver> = Arc::new(ConfiguredWorkspace::open(workspace)?);
+        let authorizer_for_blob = Arc::clone(&authorizer);
+        let policy: Arc<dyn ServiceAuthorizer> = authorizer_for_blob;
+        Some(Arc::new(
+            BlobReferenceService::new(
+                Arc::clone(capabilities),
+                Arc::clone(identity),
+                policy,
+                resolver,
+                RootedWorkspaceOpener,
+                Arc::clone(&clock),
+                BlobConfig::default(),
+            )
+            .map_err(|error: BlobError| DaemonError::ServiceMount(error.to_string()))?,
+        ))
+    } else {
+        None
+    };
+    Ok(MountedServices {
+        authorizer: Some(authorizer),
+        llm,
+        tools,
+        blobs,
+    })
+}
+
+struct ConfiguredWorkspace {
+    binding: WorkspaceBinding,
+    directory: cap_std::fs::Dir,
+}
+
+impl ConfiguredWorkspace {
+    fn open(mount: &WorkspaceMount) -> Result<Self, DaemonError> {
+        let metadata = fs::symlink_metadata(&mount.root).map_err(DaemonError::Io)?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(DaemonError::ServiceMount(
+                "workspace root must be a real directory".to_owned(),
+            ));
+        }
+        let directory =
+            cap_std::fs::Dir::open_ambient_dir(&mount.root, cap_std::ambient_authority())
+                .map_err(DaemonError::Io)?;
+        Ok(Self {
+            binding: WorkspaceBinding {
+                workspace: mount.workspace,
+                namespace: mount.namespace,
+                revision: mount.revision,
+            },
+            directory,
+        })
+    }
+}
+
+impl WorkspaceResolver for ConfiguredWorkspace {
+    fn resolve(
+        &self,
+        _caller: &RuntimeCaller,
+        workspace: WorkspaceBinding,
+    ) -> Result<AuthorizedWorkspace, BlobError> {
+        if workspace != self.binding {
+            return Err(BlobError::UnsupportedBinding);
+        }
+        let directory = self.directory.try_clone().map_err(BlobError::Io)?;
+        Ok(AuthorizedWorkspace::managed_local(self.binding, directory))
+    }
+}
+
+fn wall_now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
+}
+
+fn service_failure(request: &Envelope, code: SabiErrorCode, message: &str) -> Envelope {
+    let correlation = match request.common_context.as_ref() {
+        Some(envelope::CommonContext::RequestContext(context))
+            if context.correlation_id.len() == 16 =>
+        {
+            context.correlation_id.clone()
+        }
+        _ if request.request_id.len() == 16 => request.request_id.clone(),
+        _ => vec![0; 16],
+    };
+    let mut response = request.clone();
+    response.payload.clear();
+    response.common_context = Some(envelope::CommonContext::ResponseContext(
+        SabiResponseContext {
+            correlation_id: correlation,
+            operation: None,
+            receipts: Vec::new(),
+            failure: Some(SabiFailure {
+                code: code.into(),
+                retry: RetryDirective::DoNotRetry.into(),
+                safe_message: message.to_owned(),
+            }),
+        },
+    ));
+    response
+}
+
+async fn v11_response(
+    daemon: &SystemControlDaemon,
+    principal: Option<PrincipalId>,
+    request: &Envelope,
+) -> Option<Envelope> {
+    let configured = match request.service.as_str() {
+        LLM_GATEWAY_SERVICE => daemon.llm_gateway_plane.is_some(),
+        TOOL_SANDBOX_SERVICE => daemon.tool_sandbox.is_some(),
+        BLOB_REFERENCE_SERVICE => daemon.blob_reference.is_some(),
+        _ => return None,
+    };
+    if !configured {
+        let message = match request.service.as_str() {
+            LLM_GATEWAY_SERVICE => "LlmGateway service is not configured",
+            TOOL_SANDBOX_SERVICE => "ToolSandbox service is not configured",
+            _ => "BlobReference service is not configured",
+        };
+        return Some(service_failure(
+            request,
+            SabiErrorCode::NotSupported,
+            message,
+        ));
+    }
+    let Some(principal) = principal else {
+        return Some(service_failure(
+            request,
+            SabiErrorCode::Rights,
+            "authenticated principal is required",
+        ));
+    };
+    let session = match open_service_session(daemon, principal, request) {
+        Ok(session) => session,
+        Err(OpenSessionError::Ambiguous) => {
+            return Some(service_failure(
+                request,
+                SabiErrorCode::State,
+                "llm child session is ambiguous",
+            ));
+        }
+        Err(OpenSessionError::Caller) => {
+            return Some(service_failure(
+                request,
+                SabiErrorCode::Rights,
+                "service caller identity is not bound",
+            ));
+        }
+        Err(OpenSessionError::Poisoned) => {
+            return Some(service_failure(
+                request,
+                SabiErrorCode::Durability,
+                "service session registry is unavailable",
+            ));
+        }
+    };
+    let now_monotonic_ns = monotonic_now_ns();
+    let now_wall_ms = wall_now_ms();
+    Some(match request.service.as_str() {
+        LLM_GATEWAY_SERVICE => {
+            crate::llm_gateway_control::LlmGatewayControl::new(
+                daemon.llm_gateway_plane.as_deref(),
+                &session,
+                now_monotonic_ns,
+                now_wall_ms,
+            )
+            .handle_for_ipc(request)
+            .await
+        }
+        TOOL_SANDBOX_SERVICE => daemon.tool_sandbox.as_ref().map_or_else(
+            || {
+                service_failure(
+                    request,
+                    SabiErrorCode::NotSupported,
+                    "ToolSandbox service is not configured",
+                )
+            },
+            |tools| tools.handle_for_ipc(&session, request, now_monotonic_ns, now_wall_ms),
+        ),
+        _ => crate::blob_control::BlobControl::new(daemon.blob_reference.as_deref(), &session)
+            .handle_for_ipc(request),
+    })
+}
+
+fn open_service_session(
+    daemon: &SystemControlDaemon,
+    principal: PrincipalId,
+    request: &Envelope,
+) -> Result<Arc<crate::service_auth::ServiceSession>, OpenSessionError> {
+    let (application, process, generation) = caller_binding(request)?;
+    let key = ServiceSessionKey {
+        principal: principal.into_bytes(),
+        application: application.into_bytes(),
+        process: process.into_bytes(),
+        generation: generation.get(),
+    };
+    {
+        let sessions = daemon
+            .service_sessions
+            .lock()
+            .map_err(|_| OpenSessionError::Poisoned)?;
+        if let Some(existing) = sessions.get(&key) {
+            return Ok(Arc::clone(existing));
+        }
+    }
+    let mut registrations = if daemon
+        .provisioned_holder
+        .is_some_and(|holder| holder == principal)
+    {
+        daemon.provisioned_slots.clone()
+    } else {
+        BTreeMap::new()
+    };
+    let global_registrations = daemon
+        .service_registrations
+        .lock()
+        .map_err(|_| OpenSessionError::Poisoned)?
+        .clone();
+    for (slot, handle) in global_registrations {
+        registrations.insert(slot, handle);
+    }
+    let session_id = match daemon
+        .llm_gateway_plane
+        .as_ref()
+        .map(|plane| plane.adopt_session(principal, application, process, generation))
+    {
+        Some(crate::llm_gateway_control::SessionAdoption::Unique(session)) => session,
+        Some(crate::llm_gateway_control::SessionAdoption::Ambiguous) => {
+            return Err(OpenSessionError::Ambiguous);
+        }
+        Some(crate::llm_gateway_control::SessionAdoption::None) | None => {
+            crate::llm_gateway_control::deterministic_service_session(
+                principal,
+                application,
+                process,
+                generation,
+            )
+        }
+    };
+    let session = Arc::new(crate::service_auth::ServiceSession::new(
+        principal,
+        session_id,
+        &registrations,
+    ));
+    let mut sessions = daemon
+        .service_sessions
+        .lock()
+        .map_err(|_| OpenSessionError::Poisoned)?;
+    Ok(Arc::clone(sessions.entry(key).or_insert(session)))
+}
+
+fn caller_binding(
+    request: &Envelope,
+) -> Result<(ApplicationId, ProcessId, Generation), OpenSessionError> {
+    let Some(envelope::CommonContext::RequestContext(context)) = request.common_context.as_ref()
+    else {
+        return Err(OpenSessionError::Caller);
+    };
+    let Some(caller) = context.caller.as_ref() else {
+        return Err(OpenSessionError::Caller);
+    };
+    let Ok(application) = <[u8; 16]>::try_from(caller.application_id.as_slice()) else {
+        return Err(OpenSessionError::Caller);
+    };
+    let Ok(process) = <[u8; 16]>::try_from(caller.process_id.as_slice()) else {
+        return Err(OpenSessionError::Caller);
+    };
+    let Some(generation) = std::num::NonZeroU64::new(caller.process_generation) else {
+        return Err(OpenSessionError::Caller);
+    };
+    Ok((
+        ApplicationId::from_bytes(application),
+        ProcessId::from_bytes(process),
+        Generation::new(generation),
+    ))
 }

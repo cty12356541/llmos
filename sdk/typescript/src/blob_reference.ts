@@ -1,13 +1,16 @@
 import { create } from "@bufbuild/protobuf";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 import {
+  BlobCommandProofWireSchema,
+  BlobCommandScopeWireSchema,
   MintReferenceRequestSchema,
   MintReferenceResultSchema,
   ReadReferenceRequestSchema,
   ReadReferenceResultSchema,
   ReleaseReferenceRequestSchema,
   ReleaseReferenceResultSchema,
+  type BlobCommandProofWire,
   type MintReferenceResult,
   type ReadReferenceResult,
   type ReleaseReferenceResult,
@@ -63,7 +66,12 @@ export type BlobValidationErrorCode =
   | "UNALIGNED_OFFSET"
   | "HOLDER_MISMATCH"
   | "OFFSET_MISMATCH"
-  | "CHUNK_DIGEST_MISMATCH";
+  | "CHUNK_DIGEST_MISMATCH"
+  | "MISSING_COMMAND_PROOF"
+  | "BINDING_MISMATCH"
+  | "INVALID_COMMAND_SCOPE"
+  | "INVALID_COMMAND_SIGNER"
+  | "INVALID_COMMAND_SIGNATURE";
 
 /**
  * Client-side validation / integrity error for `BlobReferenceClient`.
@@ -84,6 +92,391 @@ export class BlobReferenceError extends SabiServiceError {
     super(context);
     this.name = "BlobReferenceError";
   }
+}
+
+const U64_MAX = (1n << 64n) - 1n;
+const TEXT = new TextEncoder();
+
+export const COMMAND_MESSAGE_DOMAIN = TEXT.encode("nlos/capability/command/v1");
+export const COMMAND_KIND_MINT = 4;
+export const COMMAND_KIND_RELEASE = 5;
+export const MINT_INPUT_DOMAIN = TEXT.encode("nlos/blob/mint/input/v1");
+export const READ_INPUT_DOMAIN = TEXT.encode("nlos/blob/read/input/v1");
+export const RELEASE_INPUT_DOMAIN = TEXT.encode("nlos/blob/release/input/v1");
+
+export interface BlobCommandScope {
+  readonly workspaceId: Uint8Array;
+  readonly namespaceId: Uint8Array;
+  readonly workspaceRevision: bigint;
+  readonly sourceCapabilityId: Uint8Array;
+  readonly sourceCapabilityGeneration: bigint;
+  /**
+   * Signer claim timestamp. Digest helpers hash this integer literally,
+   * including zero, matching Rust `scope_fields`. Zero is a client sentinel
+   * resolved by `resolveBlobCommandScope` before hashing; retries must reuse
+   * the concrete value.
+   */
+  readonly issuedAtMs?: bigint;
+}
+
+export interface BlobCommandActor {
+  readonly principalId: Uint8Array;
+  readonly applicationId: Uint8Array;
+  readonly processId: Uint8Array;
+  readonly processGeneration: bigint;
+}
+
+export interface BlobReferenceClientOptions extends SabiClientOptions {
+  /** `null` clears a handshake signer and leaves mint/release fail-closed. */
+  readonly commandSigner?: Ed25519Signer | null;
+  readonly commandScope?: BlobCommandScope;
+}
+
+export interface BlobCommandCallOptions extends CallOptions {
+  readonly commandSigner?: Ed25519Signer | null;
+  readonly commandScope?: BlobCommandScope;
+  /** Negative tests only. Does not strip a signer that is already present. */
+  readonly allowMissingCommandProof?: boolean;
+  /** Wall clock used when `issuedAtMs` is zero. */
+  readonly nowMs?: bigint;
+}
+
+type Sha256 = ReturnType<typeof createHash>;
+
+function u64be(value: bigint): Uint8Array {
+  if (value < 0n || value > U64_MAX) {
+    throw new BlobReferenceValidationError(
+      "INVALID_ARGUMENT",
+      "integer field is outside u64 range",
+    );
+  }
+  const out = new Uint8Array(8);
+  new DataView(out.buffer).setBigUint64(0, value, false);
+  return out;
+}
+
+function updateU64(hash: Sha256, value: bigint): void {
+  hash.update(u64be(value));
+}
+
+function updateBytes(hash: Sha256, data: Uint8Array): void {
+  hash.update(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
+}
+
+function ownedBytes(value: Uint8Array) {
+  const out = new Uint8Array(value.byteLength);
+  out.set(value);
+  return out;
+}
+
+function updateField(hash: Sha256, data: Uint8Array): void {
+  updateU64(hash, BigInt(data.byteLength));
+  updateBytes(hash, data);
+}
+
+function requireU64(field: string, value: bigint, minimum = 0n): bigint {
+  if (value < minimum || value > U64_MAX) {
+    throw new BlobReferenceValidationError(
+      "INVALID_ARGUMENT",
+      `${field} must be within ${minimum.toString()}..=2^64-1`,
+    );
+  }
+  return value;
+}
+
+function requireId(
+  field: string,
+  value: Uint8Array,
+  code: BlobValidationErrorCode,
+): Uint8Array {
+  if (value.byteLength !== SABI_ID_BYTES) {
+    throw new BlobReferenceValidationError(
+      code,
+      `${field} must contain exactly ${SABI_ID_BYTES} bytes`,
+    );
+  }
+  return copyBytes(value);
+}
+
+export function validateBlobCommandScope(scope: BlobCommandScope): BlobCommandScope {
+  return {
+    workspaceId: requireId(
+      "commandScope.workspaceId",
+      scope.workspaceId,
+      "INVALID_COMMAND_SCOPE",
+    ),
+    namespaceId: requireId(
+      "commandScope.namespaceId",
+      scope.namespaceId,
+      "INVALID_COMMAND_SCOPE",
+    ),
+    workspaceRevision: requireU64(
+      "commandScope.workspaceRevision",
+      scope.workspaceRevision,
+      1n,
+    ),
+    sourceCapabilityId: requireId(
+      "commandScope.sourceCapabilityId",
+      scope.sourceCapabilityId,
+      "INVALID_COMMAND_SCOPE",
+    ),
+    sourceCapabilityGeneration: requireU64(
+      "commandScope.sourceCapabilityGeneration",
+      scope.sourceCapabilityGeneration,
+      1n,
+    ),
+    issuedAtMs: requireU64(
+      "commandScope.issuedAtMs",
+      scope.issuedAtMs ?? 0n,
+    ),
+  };
+}
+
+export function resolveBlobCommandScope(
+  scope: BlobCommandScope,
+  nowMs?: bigint,
+): BlobCommandScope {
+  const validated = validateBlobCommandScope(scope);
+  if (validated.issuedAtMs !== 0n) {
+    return validated;
+  }
+  const filled =
+    nowMs === undefined
+      ? BigInt(Math.max(1, Date.now()))
+      : requireU64("nowMs", nowMs, 1n);
+  return { ...validated, issuedAtMs: filled };
+}
+
+function validateActor(actor: BlobCommandActor): BlobCommandActor {
+  return {
+    principalId: requireId("actor.principalId", actor.principalId, "INVALID_ARGUMENT"),
+    applicationId: requireId(
+      "actor.applicationId",
+      actor.applicationId,
+      "INVALID_ARGUMENT",
+    ),
+    processId: requireId("actor.processId", actor.processId, "INVALID_ARGUMENT"),
+    processGeneration: requireU64("actor.processGeneration", actor.processGeneration, 1n),
+  };
+}
+
+function requireIdempotencyKey(value: Uint8Array): Uint8Array {
+  return requireId("idempotencyKey", value, "INVALID_ARGUMENT");
+}
+
+function validateMintFields(request: MintReferenceParams): void {
+  if (request.pathHandle.length === 0) {
+    throw new BlobReferenceValidationError(
+      "INVALID_PATH_HANDLE",
+      "mint pathHandle must be non-empty",
+    );
+  }
+  if (request.fileDigestSha256.byteLength !== SHA256_DIGEST_BYTES) {
+    throw new BlobReferenceValidationError(
+      "INVALID_DIGEST",
+      `fileDigestSha256 must contain exactly ${SHA256_DIGEST_BYTES} bytes`,
+    );
+  }
+  requireId(
+    "recipientPrincipalId",
+    request.recipientPrincipalId,
+    "INVALID_RECIPIENT_PRINCIPAL",
+  );
+  requireU64("sizeBytes", request.sizeBytes);
+  requireU64("maxReads", request.maxReads);
+  requireU64("maxChunkBytes", request.maxChunkBytes);
+  requireU64("validUntilMs", request.validUntilMs);
+}
+
+function updateScope(hash: Sha256, scope: BlobCommandScope): void {
+  updateBytes(hash, scope.workspaceId);
+  updateBytes(hash, scope.namespaceId);
+  updateU64(hash, scope.workspaceRevision);
+  updateBytes(hash, scope.sourceCapabilityId);
+  updateU64(hash, scope.sourceCapabilityGeneration);
+  updateU64(hash, scope.issuedAtMs ?? 0n);
+}
+
+function updateActor(hash: Sha256, actor: BlobCommandActor, idempotencyKey: Uint8Array): void {
+  updateBytes(hash, actor.principalId);
+  updateBytes(hash, actor.applicationId);
+  updateBytes(hash, actor.processId);
+  updateU64(hash, actor.processGeneration);
+  updateBytes(hash, idempotencyKey);
+}
+
+function updateMintFields(
+  hash: Sha256,
+  request: MintReferenceParams,
+  scope: BlobCommandScope,
+): void {
+  updateScope(hash, scope);
+  updateField(hash, TEXT.encode(request.pathHandle));
+  updateField(hash, request.fileDigestSha256);
+  updateField(hash, request.recipientPrincipalId);
+  for (const value of [
+    request.sizeBytes,
+    request.maxReads,
+    request.maxChunkBytes,
+    request.validUntilMs,
+  ]) {
+    updateU64(hash, value);
+  }
+}
+
+function updateReleaseFields(
+  hash: Sha256,
+  referenceId: Uint8Array,
+  scope: BlobCommandScope,
+): void {
+  updateScope(hash, scope);
+  updateField(hash, referenceId);
+}
+
+export function mintInputDigest(
+  request: MintReferenceParams,
+  scope: BlobCommandScope,
+): Uint8Array {
+  const bound = validateBlobCommandScope(scope);
+  validateMintFields(request);
+  const hash = createHash("sha256");
+  updateBytes(hash, MINT_INPUT_DOMAIN);
+  updateMintFields(hash, request, bound);
+  return ownedBytes(Uint8Array.from(hash.digest()));
+}
+
+export function readInputDigest(request: {
+  readonly referenceId: Uint8Array;
+  readonly offset: bigint;
+  readonly lengthBytes: bigint;
+}): Uint8Array {
+  requireId("referenceId", request.referenceId, "INVALID_REFERENCE_ID");
+  requireU64("offset", request.offset);
+  requireU64("lengthBytes", request.lengthBytes);
+  const hash = createHash("sha256");
+  updateBytes(hash, READ_INPUT_DOMAIN);
+  updateField(hash, request.referenceId);
+  updateU64(hash, request.offset);
+  updateU64(hash, request.lengthBytes);
+  return ownedBytes(Uint8Array.from(hash.digest()));
+}
+
+export function releaseInputDigest(
+  referenceId: Uint8Array,
+  scope: BlobCommandScope,
+): Uint8Array {
+  const bound = validateBlobCommandScope(scope);
+  requireId("referenceId", referenceId, "INVALID_REFERENCE_ID");
+  const hash = createHash("sha256");
+  updateBytes(hash, RELEASE_INPUT_DOMAIN);
+  updateReleaseFields(hash, referenceId, bound);
+  return ownedBytes(Uint8Array.from(hash.digest()));
+}
+
+export function mintCommandMessage(
+  actor: BlobCommandActor,
+  idempotencyKey: Uint8Array,
+  request: MintReferenceParams,
+  scope: BlobCommandScope,
+): Uint8Array {
+  const boundActor = validateActor(actor);
+  const boundScope = validateBlobCommandScope(scope);
+  const key = requireIdempotencyKey(idempotencyKey);
+  validateMintFields(request);
+  const hash = createHash("sha256");
+  updateBytes(hash, COMMAND_MESSAGE_DOMAIN);
+  hash.update(Uint8Array.of(COMMAND_KIND_MINT));
+  updateActor(hash, boundActor, key);
+  updateMintFields(hash, request, boundScope);
+  return ownedBytes(Uint8Array.from(hash.digest()));
+}
+
+export function releaseCommandMessage(
+  actor: BlobCommandActor,
+  idempotencyKey: Uint8Array,
+  referenceId: Uint8Array,
+  scope: BlobCommandScope,
+): Uint8Array {
+  const boundActor = validateActor(actor);
+  const boundScope = validateBlobCommandScope(scope);
+  const key = requireIdempotencyKey(idempotencyKey);
+  requireId("referenceId", referenceId, "INVALID_REFERENCE_ID");
+  const hash = createHash("sha256");
+  updateBytes(hash, COMMAND_MESSAGE_DOMAIN);
+  hash.update(Uint8Array.of(COMMAND_KIND_RELEASE));
+  updateActor(hash, boundActor, key);
+  updateReleaseFields(hash, referenceId, boundScope);
+  return ownedBytes(Uint8Array.from(hash.digest()));
+}
+
+function commitInputDigest(
+  method: string,
+  computed: Uint8Array,
+  override: Uint8Array | undefined,
+): Uint8Array {
+  if (
+    computed.byteLength !== SHA256_DIGEST_BYTES ||
+    !computed.some((byte) => byte !== 0)
+  ) {
+    throw new BlobReferenceValidationError(
+      "BINDING_MISMATCH",
+      `${method} computed input digest is malformed`,
+    );
+  }
+  if (override !== undefined) {
+    const candidate = Buffer.from(
+      override.buffer,
+      override.byteOffset,
+      override.byteLength,
+    );
+    const expected = Buffer.from(computed);
+    if (
+      candidate.byteLength !== SHA256_DIGEST_BYTES ||
+      !timingSafeEqual(candidate, expected)
+    ) {
+      throw new BlobReferenceValidationError(
+        "BINDING_MISMATCH",
+        `${method} explicit proposalOrInputDigestSha256 does not match the computed input digest`,
+      );
+    }
+  }
+  return computed;
+}
+
+function commandProofWire(
+  scope: BlobCommandScope,
+  signerPrincipalId: Uint8Array,
+  signature: Uint8Array,
+): BlobCommandProofWire {
+  if (signature.byteLength !== 64) {
+    throw new BlobReferenceValidationError(
+      "INVALID_COMMAND_SIGNATURE",
+      "Ed25519 command signature must be 64 bytes",
+    );
+  }
+  return create(BlobCommandProofWireSchema, {
+    scope: create(BlobCommandScopeWireSchema, {
+      workspaceId: copyBytes(scope.workspaceId),
+      namespaceId: copyBytes(scope.namespaceId),
+      workspaceRevision: scope.workspaceRevision,
+      sourceCapabilityId: copyBytes(scope.sourceCapabilityId),
+      sourceCapabilityGeneration: scope.sourceCapabilityGeneration,
+      issuedAtMs: scope.issuedAtMs ?? 0n,
+    }),
+    signerPrincipalId: copyBytes(signerPrincipalId),
+    signature: copyBytes(signature),
+  });
+}
+
+function explicitOrGeneratedKey(value: Uint8Array | undefined): Uint8Array {
+  const key = value ?? Uint8Array.from(randomBytes(SABI_ID_BYTES));
+  if (key.byteLength !== SABI_ID_BYTES || !key.some((byte) => byte !== 0)) {
+    throw new BlobReferenceValidationError(
+      "INVALID_ARGUMENT",
+      "idempotencyKey must be exactly 16 non-zero bytes",
+    );
+  }
+  return copyBytes(key);
 }
 
 export interface MintReferenceParams {
@@ -118,9 +511,12 @@ interface TrackedBlobToken {
  */
 export class BlobReferenceClient {
   readonly #client: SabiServiceClient;
+  readonly #commandSigner: Ed25519Signer | undefined;
+  readonly #commandScope: BlobCommandScope | undefined;
   readonly #knownTokens = new Map<string, TrackedBlobToken>();
 
-  constructor(target: RpcTarget, options: SabiClientOptions = {}) {
+  constructor(target: RpcTarget, options: BlobReferenceClientOptions = {}) {
+    const { commandSigner, commandScope, ...sabiOptions } = options;
     this.#client = new SabiServiceClient(
       target,
       {
@@ -131,20 +527,25 @@ export class BlobReferenceClient {
         maxPayloadBytes: MAX_BLOB_FRAME_BYTES,
         createError: (context) => new BlobReferenceError(context),
       },
-      options,
+      sabiOptions,
     );
+    this.#commandSigner = commandSigner ?? undefined;
+    this.#commandScope =
+      commandScope === undefined
+        ? undefined
+        : validateBlobCommandScope(commandScope);
   }
 
   static fromEndpoint(
     endpoint: string,
-    options: SabiClientOptions = {},
+    options: BlobReferenceClientOptions = {},
   ): BlobReferenceClient {
     return new BlobReferenceClient(endpoint, options);
   }
 
   static async connect(
     endpoint: string,
-    options: SabiClientOptions = {},
+    options: BlobReferenceClientOptions = {},
   ): Promise<BlobReferenceClient> {
     return connectServiceClient(
       endpoint,
@@ -157,14 +558,21 @@ export class BlobReferenceClient {
     endpoint: string,
     signer: Ed25519Signer,
     principalId: Uint8Array,
-    options: Omit<SabiClientOptions, "principalId"> = {},
+    options: Omit<BlobReferenceClientOptions, "principalId"> = {},
   ): Promise<BlobReferenceClient> {
+    const { commandSigner, commandScope, ...rest } = options;
     return connectAuthenticatedServiceClient(
       endpoint,
       signer,
       principalId,
-      (rpc, opts) => new BlobReferenceClient(rpc, opts),
-      options,
+      (rpc, opts) =>
+        new BlobReferenceClient(rpc, {
+          ...opts,
+          commandSigner:
+            commandSigner === undefined ? signer : (commandSigner ?? undefined),
+          commandScope,
+        }),
+      rest,
     );
   }
 
@@ -185,9 +593,44 @@ export class BlobReferenceClient {
     this.#client.close();
   }
 
+  #commandActor(): BlobCommandActor {
+    const identity = this.#client.identity;
+    return {
+      principalId: identity.principalId,
+      applicationId: identity.applicationId,
+      processId: identity.processId,
+      processGeneration: identity.processGeneration,
+    };
+  }
+
+  #bindCommand(options: BlobCommandCallOptions): {
+    signer: Ed25519Signer | undefined;
+    scope: BlobCommandScope | undefined;
+  } {
+    const signer =
+      options.commandSigner === undefined
+        ? this.#commandSigner
+        : (options.commandSigner ?? undefined);
+    const scopeInput = options.commandScope ?? this.#commandScope;
+    const scope =
+      scopeInput === undefined
+        ? undefined
+        : resolveBlobCommandScope(scopeInput, options.nowMs);
+    if (
+      options.allowMissingCommandProof !== true &&
+      (signer === undefined || scope === undefined)
+    ) {
+      throw new BlobReferenceValidationError(
+        "MISSING_COMMAND_PROOF",
+        "blob mint/release requires an Ed25519Signer and BlobCommandScope; the daemon never signs on the caller's behalf",
+      );
+    }
+    return { signer, scope };
+  }
+
   async mintReference(
     params: MintReferenceParams,
-    options: CallOptions = {},
+    options: BlobCommandCallOptions = {},
   ): Promise<MintReferenceResult> {
     validateRelativePathHandle(params.pathHandle);
     if (params.fileDigestSha256.byteLength !== SHA256_DIGEST_BYTES) {
@@ -225,6 +668,40 @@ export class BlobReferenceClient {
       );
     }
 
+    const bound = this.#bindCommand(options);
+    const idempotencyKey = explicitOrGeneratedKey(options.idempotencyKey);
+    let digest: Uint8Array = new Uint8Array();
+    let commandProof: BlobCommandProofWire | undefined;
+    if (bound.scope !== undefined) {
+      digest = commitInputDigest(
+        MINT_REFERENCE_METHOD,
+        mintInputDigest(params, bound.scope),
+        options.proposalOrInputDigestSha256,
+      );
+      if (bound.signer !== undefined) {
+        commandProof = commandProofWire(
+          bound.scope,
+          this.#client.identity.principalId,
+          bound.signer.sign(
+            mintCommandMessage(
+              this.#commandActor(),
+              idempotencyKey,
+              params,
+              bound.scope,
+            ),
+          ),
+        );
+      }
+    } else if (options.proposalOrInputDigestSha256 !== undefined) {
+      if (options.proposalOrInputDigestSha256.byteLength !== SHA256_DIGEST_BYTES) {
+        throw new BlobReferenceValidationError(
+          "INVALID_DIGEST",
+          `proposalOrInputDigestSha256 must contain exactly ${SHA256_DIGEST_BYTES} bytes`,
+        );
+      }
+      digest = ownedBytes(options.proposalOrInputDigestSha256);
+    }
+
     const requestMessage = create(MintReferenceRequestSchema, {
       schema: this.#client.schemaIdentity(),
       pathHandle: params.pathHandle,
@@ -234,6 +711,7 @@ export class BlobReferenceClient {
       maxChunkBytes: params.maxChunkBytes,
       validUntilMs: params.validUntilMs,
       recipientPrincipalId: copyBytes(params.recipientPrincipalId),
+      commandProof,
     });
 
     const { result } = await this.#client.call({
@@ -242,8 +720,12 @@ export class BlobReferenceClient {
       requestSchema: MintReferenceRequestSchema,
       requestMessage,
       responseSchema: MintReferenceResultSchema,
-      options,
-      autoGenerateIdempotencyKey: true,
+      options: {
+        ...options,
+        idempotencyKey,
+        proposalOrInputDigestSha256: digest,
+      },
+      autoGenerateIdempotencyKey: false,
       redactProtobufDecodeError: true,
     });
 
@@ -263,7 +745,7 @@ export class BlobReferenceClient {
 
   async readReference(
     params: ReadReferenceParams,
-    options: CallOptions = {},
+    options: BlobCommandCallOptions = {},
   ): Promise<ReadReferenceResult> {
     if (params.referenceId.byteLength !== SABI_ID_BYTES) {
       throw new BlobReferenceValidationError(
@@ -312,6 +794,15 @@ export class BlobReferenceClient {
       );
     }
 
+    const digest = commitInputDigest(
+      READ_REFERENCE_METHOD,
+      readInputDigest({
+        referenceId: params.referenceId,
+        offset: params.offset,
+        lengthBytes: params.lengthBytes,
+      }),
+      options.proposalOrInputDigestSha256,
+    );
     const requestMessage = create(ReadReferenceRequestSchema, {
       schema: this.#client.schemaIdentity(),
       referenceId: copyBytes(params.referenceId),
@@ -325,7 +816,7 @@ export class BlobReferenceClient {
       requestSchema: ReadReferenceRequestSchema,
       requestMessage,
       responseSchema: ReadReferenceResultSchema,
-      options,
+      options: { ...options, proposalOrInputDigestSha256: digest },
       autoGenerateIdempotencyKey: true,
       redactProtobufDecodeError: true,
     });
@@ -367,7 +858,7 @@ export class BlobReferenceClient {
 
   async releaseReference(
     referenceId: Uint8Array,
-    options: CallOptions = {},
+    options: BlobCommandCallOptions = {},
   ): Promise<ReleaseReferenceResult> {
     if (referenceId.byteLength !== SABI_ID_BYTES) {
       throw new BlobReferenceValidationError(
@@ -375,9 +866,43 @@ export class BlobReferenceClient {
         `referenceId must contain exactly ${SABI_ID_BYTES} bytes`,
       );
     }
+    const bound = this.#bindCommand(options);
+    const idempotencyKey = explicitOrGeneratedKey(options.idempotencyKey);
+    let digest: Uint8Array = new Uint8Array();
+    let commandProof: BlobCommandProofWire | undefined;
+    if (bound.scope !== undefined) {
+      digest = commitInputDigest(
+        RELEASE_REFERENCE_METHOD,
+        releaseInputDigest(referenceId, bound.scope),
+        options.proposalOrInputDigestSha256,
+      );
+      if (bound.signer !== undefined) {
+        commandProof = commandProofWire(
+          bound.scope,
+          this.#client.identity.principalId,
+          bound.signer.sign(
+            releaseCommandMessage(
+              this.#commandActor(),
+              idempotencyKey,
+              referenceId,
+              bound.scope,
+            ),
+          ),
+        );
+      }
+    } else if (options.proposalOrInputDigestSha256 !== undefined) {
+      if (options.proposalOrInputDigestSha256.byteLength !== SHA256_DIGEST_BYTES) {
+        throw new BlobReferenceValidationError(
+          "INVALID_DIGEST",
+          `proposalOrInputDigestSha256 must contain exactly ${SHA256_DIGEST_BYTES} bytes`,
+        );
+      }
+      digest = ownedBytes(options.proposalOrInputDigestSha256);
+    }
     const requestMessage = create(ReleaseReferenceRequestSchema, {
       schema: this.#client.schemaIdentity(),
       referenceId: copyBytes(referenceId),
+      commandProof,
     });
 
     const { result } = await this.#client.call({
@@ -386,8 +911,12 @@ export class BlobReferenceClient {
       requestSchema: ReleaseReferenceRequestSchema,
       requestMessage,
       responseSchema: ReleaseReferenceResultSchema,
-      options,
-      autoGenerateIdempotencyKey: true,
+      options: {
+        ...options,
+        idempotencyKey,
+        proposalOrInputDigestSha256: digest,
+      },
+      autoGenerateIdempotencyKey: false,
       redactProtobufDecodeError: true,
     });
     if (result.released) {

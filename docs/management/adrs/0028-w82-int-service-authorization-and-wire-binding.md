@@ -1,12 +1,12 @@
 # ADR-0028：W82-INT 三新服务权限映射、线端命令签名、子预算绑定与实时挂载架构决策
 
-- **状态**：**PROPOSED**（DESIGN 草案 — 尚未获人类维护者批准；在维护者签认前，daemon 侧对 GAP-1/GAP-2B/GAP-3 与三新服务挂载保持 fail-closed，严禁跳过本 ADR 绕过安全边界）
+- **状态**：**`VERIFIED`**（**2026-11-30 人类维护者正式签认推荐组合 `1A / 2A / 3A / 4`**——维护者在获呈 §6 签认矩阵与 `W82-R5-PROTO-SCHEMA` 车道全绿验收门回执后批复「按你建议的来」，对应矩阵推荐全项；自此 `W82-R5` 获准按本 ADR 实施 `GAP-1 / GAP-2 Part B / GAP-3` 与全 8 通道 `SystemControlDaemon` 实时挂载。2026-11-30 `W82-R5-INT-E2E` 先在 macOS 合流挂载：目录提供 8 个服务名，已冻结通道可调用，三新服务在无会话槽与无账户时失败闭合，当时没有成功的 `llm_chat`、blob mint/release 或 tool invoke。同日宿主预置修复在真实 socket 上闭合了带证明的 blob mint/read/release 与 `query_budget`，已冻结 conformance 仍为 TypeScript `12/12`、Python `7/7`，证据见 [w82-r5-eight-channel-mount-20261130.md](../../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §6，**因此本 ADR 晋升 `VERIFIED`**。随后 §7 在同一 socket 上用 `--llm-model-price local-qwen` 与 `--register-llm-child` 继续取证：匹配的 `attenuate_budget` 与子账户 `query_budget` 成功，真实 wasm host 的 `list_tools` 返回 `echo`，`llm_chat` 越过价格后一度为 `EFFECT_UNKNOWN`。同日 §8 把它改成闭合白名单上的 `NOT_SUPPORTED` / `provider does not offer this model`，并把目录 guest 的 `invoke_tool` 跑通为 JSON `42`。错文件摘要为 `INVALID_ARGUMENT`。外部提供者上的完成 `llm_chat`、§7.2 的 schema/golden 与 `ROAD-E-001`、Linux/Windows 仍未闭合。同日 §9 在真实 socket 上把 `command_proof` 签名首字节翻转，mint 返回 `DURABILITY` / `Blob capability authority failed`，随后正确证明的 mint/read/release 仍成功。这不覆盖字段逐项篡改矩阵。2026-11-21 `W82-R3` 立项 `PROPOSED`）
 - **日期**：2026-11-21
 - **Owner**：W82-INT 集成工作族（`nlos-system-control` / `nlos-capability` / `nlos-driver-llm-http` / `nlos-wasm-sandbox` / `nlos-schema` / Python & TypeScript SDK）
 - **基线快照**：`9414000f9b19179ca0922d95bbf81e21eff137ab`（Wave `W82-R3` 第一波次独立架构决策车道 `W82-R3-GAP-ADR`）
 - **关联 Requirement**：[06-架构设计总纲-v0.5.md](../../design/06-架构设计总纲-v0.5.md) §6 `TCB-BYPASS-001`、§7 `CAP-UNFORGE-001`、`CAP-ATTEN-001`、`CAP-REVOKE-001`、§9 `COMPAT-VER-001`、`COMPAT-VER-002`、`SABI-DISC-001`、`SABI-COMMON-001`、`SABI-RECEIPT-001`、`SABI-AUTH-001`、§28.5 `[ROAD-E-001]`；[stage-e-progress.md](../stage-e-progress.md) §E.6.1.8
 - **关联前序 ADR**：[ADR-0010](./0010-signed-capability-commands.md)、[ADR-0011](./0011-ipc-principal-auth-signature-passthrough.md)、[ADR-0014](./0014-schema-channel-freeze-v1-beta.md)、[ADR-0015](./0015-dual-layer-untrusted-execution-isolation.md)、[ADR-0022](./0022-operator-root-capability-issuance.md)、[ADR-0027](./0027-stage-e-sabi-long-term-compatibility-and-store-governance.md)
-- **关联设计与证据**：[w82-b-design-draft.md](../w82-b-design-draft.md)、[w82-b-contract-20261116.md](../../evidence/stage-e/w82-b-contract-20261116.md)、[w82-int-precheck-20261121.md](../../evidence/stage-e/w82-int-precheck-20261121.md)、[w82-b3-tool-service-20261116.md](../../evidence/stage-e/w82-b3-tool-service-20261116.md)、[del-base-coverage-audit.md](../del-base-coverage-audit.md)
+- **关联设计与证据**：[w82-b-design-draft.md](../w82-b-design-draft.md)、[w82-b-contract-20261116.md](../../evidence/stage-e/w82-b-contract-20261116.md)、[w82-int-precheck-20261121.md](../../evidence/stage-e/w82-int-precheck-20261121.md)、[w82-b3-tool-service-20261116.md](../../evidence/stage-e/w82-b3-tool-service-20261116.md)、[w82-r5-eight-channel-mount-20261130.md](../../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md)（`H4`，失败闭合，不晋升本 ADR）、[del-base-coverage-audit.md](../del-base-coverage-audit.md)
 - **复审触发器**：见第 8 节
 
 ---
@@ -298,6 +298,26 @@
    - `cargo fmt --all -- --check`、`cargo clippy`（`-D warnings`）、`cargo test -p nlos-system-control --features daemon`、`cargo test -p nlos-capability -p nlos-driver-llm-http -p nlos-wasm-sandbox -p nlos-compat-shim` 全绿；
    - `python3 -m unittest discover -s sdk/python/tests`、`python3 tests/conformance/ipc/sabi_v1_1_python.py`、`npm run sabi-v1-1:test:typescript`（含真实 8 通道守护进程实测）全绿；
    - `python3 scripts/run_road_e001_upgrade_matrix.py` 全绿；`python3 scripts/lint_claims.py` 与 `python3 tools/verify_stage_e_ledger_coverage.py --mode strict` 全绿、`0 ERROR`、`git diff --check` 零输出。
+
+### 7.3 `W82-R5` Stage 3 实跑（2026-11-30，不改本节计划门）
+
+Stage 3 在 `feat/w82-wave5-eight-channel-mount` 合流了 Stage 2A/2B，并按 [w82-r5-eight-channel-mount-20261130.md](../../evidence/stage-e/w82-r5-eight-channel-mount-20261130.md) §1–§5 记录了 macOS 真实 daemon 的目录挂载与失败闭合。§7.2 里的 schema 黄金门、`ROAD-E-001` 和全 crate 测试没有在该次运行中闭合。
+
+### 7.4 `W82-R5` 宿主预置修复（2026-11-30）
+
+修复车道没有放宽 `purpose_digest = None` 的拒绝，也没有从线上选择器创建 `ChildSessionBinding`。daemon 只在 `--provision-service-capabilities` 打开时，从无 purpose 且持有 `DELEGATE` 的 operator root 委派三枚服务 purpose 子能力，并只登记给该主体的新会话。`--provision-llm-root` 只在认证主体等于该 operator 时，于第一次网关调用按宿主常量创建根账户。证据 §6：带证明的 mint/read/release 与 `query_budget` 在真实 socket 上成功；空价格表的 `llm_chat` 为 `NOT_SUPPORTED`；未注册 child 的 `attenuate_budget` 为 `NOT_FOUND`；冻结通道 TypeScript `12/12` 与 Python `7/7` 仍通过。状态因此为 `VERIFIED`。§7.2 其余门禁不因这次晋升而视为已跑。
+
+### 7.5 `W82-R5` 价格、宿主 child 与 catalog（2026-11-30）
+
+本段不改变 1A/2A/3A/4，也不把 `purpose_digest = None` 的根放进三新服务。`--register-llm-child` 只在进程启动时登记 operator 的受管子会话；线上选择器只查找，错会话与空选择器仍是 `NOT_FOUND`。证据 §7：匹配选择器的 `attenuate_budget` 授予 `api_calls = 1`，子会话查询读到该账户，父根查询仍是 `10000`。`--llm-model-price local-qwen` 之后，`llm_chat` 通过价格查找，当时实测为 `EFFECT_UNKNOWN` / `provider effect requires reconciliation`，没有完成的回复。`list_tools` 使用本树 `nlos-wasm-sandbox-host` 与 catalog-only WAT，返回 `echo`。当时 `invoke_tool` 没有调用。错文件摘要 mint 为 `INVALID_ARGUMENT`。这不替代 §7.2 的篡改 `command_proof`、schema/golden 或 `ROAD-E-001`。§8 接上了白名单拒绝与 fixture `invoke_tool`。
+
+### 7.6 `W82-R5` 闭合白名单与 fixture invoke（2026-11-30）
+
+本段不改变 1A/2A/3A/4。证据 §8：`local-qwen` 的 `EFFECT_UNKNOWN` 是本地 key pool 在转发上游前的模型拒绝，被已经写下的 attempt fence 记成未知效应。闭合的发现白名单现在在写 fence 之前返回 `NOT_SUPPORTED`。完成的 HTTP 400/404/413/422 重放为 `provider call failed`。5xx、超时和无法解析的 200 仍是 `EffectUnknown`。`invoke_tool` 对目录 guest 的 `run` 返回 JSON `42`。没有外部提供者的完成聊天回复。这不替代 §7.2 的字段逐项篡改、schema/golden 或 `ROAD-E-001`。§9 接上了单字节 `command_proof` 签名拒绝。
+
+### 7.7 `W82-R5` 单字节证明篡改与 Windows 清单路径（2026-11-30）
+
+本段不改变 1A/2A/3A/4。PR #63 在 `37e9048269e5371f4058b1cfbad725e74ead03d1` 上，Windows 的工作区测试与 daemon feature 测试都因为清单样例 `/tmp/tool.wasm` 在 Windows 上不是绝对路径而失败。修复只让测试样例使用当前平台的绝对路径。证据 §9：macOS 上该单测通过；live mint 的签名首字节翻转返回 `Blob capability authority failed`；正确证明的 mint/read/release 随后仍成功。`llm_chat` 仍没有外部提供者的完成回复。schema/golden 与 `ROAD-E-001` 没有复跑。
 
 ---
 
