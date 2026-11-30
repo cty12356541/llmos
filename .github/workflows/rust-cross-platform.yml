@@ -137,8 +137,15 @@ jobs:
         if: runner.os == 'Windows'
         run: cargo test -p nlos-process --test platform_kill
 
+      # ROAD-C-002 分片吞吐门仍是默认门，但不和全仓并行 fsync 叠在同一步。
+      # 2026-11-16 隔离诊断在同阈值下通过；本 PR Run 46357350112 的
+      # ubuntu-latest 在并行 `cargo test --workspace` 里再次失败。
+      # 比值门不放宽。放在全仓步骤之前，避免前序测试把磁盘打热后再测。
+      - name: Test ROAD-C-002 shard scaling gate
+        run: cargo test -p nlos-task --test c_bench_task_sharded_scale -- --test-threads=1 --exact --nocapture road_c002_sharded_spawn_message_commit_scales_without_global_lock_or_total_order
+
       - name: Test workspace
-        run: cargo test --workspace
+        run: cargo test --workspace -- --skip road_c002_sharded_spawn_message_commit_scales_without_global_lock_or_total_order
 
       - name: Test Stage E ROAD-E-001 zero-recompile host upgrade gate
         env:

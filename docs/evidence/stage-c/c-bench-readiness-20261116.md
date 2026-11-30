@@ -49,3 +49,9 @@ Windows CI [Run 43649840304 / job 132615620831](https://github.com/cty12356541/l
 诊断 workflow 提交 `ff5951b26b3ba5e8713bcba7eb8887944c041931` 在独立分支检出原源码 `4fc70be15a1ee848ebd99f9dad8771a328998ba7`，执行同一 debug 吞吐用例（`--exact --nocapture --test-threads=1`）。Ubuntu 26.04.1 镜像 `20261111.196.1`、Rust 1.99.0、4 个逻辑 CPU 上，首轮 Regime C 通过。1/2/4/8 分片为 `663.7 / 1363.6 / 1797.8 / 1849.5 ops/s`，4→8 为 `1.03x`，8 分片最大操作延迟为 `33.5 ms`。主作业约 `300–600 ms` 的长尾未复现。[诊断作业 132912095707](https://github.com/cty12356541/llmos/actions/runs/43746899436/job/132912095707) · [原始采样制品](https://github.com/cty12356541/llmos/actions/runs/43746899436/artifacts/14174922375)
 
 观察器 200 ms 间隔取得 15 个快照，无漏采，8 分片档约 2 个点，观察器 CPU 成本约为一个核的 1.45%。该成功样本同时出现 CPU 等待与 I/O 等待。`/tmp` 所在 ext4 的实际挂载参数含 `journal_async_commit,nobarrier,commit=30,data=writeback`。原 SQLite WAL/FULL 断言保持启用，采样范围限该 runner 与测试条件，硬件掉电持久性未测。原失败台缺少可对比遥测，精确因果未知。后续在真实失败时保存同类 CPU、I/O、挂载与前序测试数据，或在固定宿主配对测量有无完整前序测试的条件。
+
+## 2026-11-30 PR #63 Ubuntu 主作业再失败
+
+SHA `c77562194058e846a02b6a011d5afafe22d3aa22` 的 [Run 46357350112 / ubuntu-latest job 141644429424](https://github.com/cty12356541/llmos/actions/runs/46357350112/job/141644429424) 在默认 `cargo test --workspace` 中再次只有 `road_c002_sharded_spawn_message_commit_scales_without_global_lock_or_total_order` 失败。`host_parallelism=4`，三轮都判为 Regime C，ops 分别为 `[111.7, 626.1, 934.6, 645.1]`、`[242.5, 448.4, 414.8, 811.2]`、`[349.6, 127.7, 368.7, 530.8]`。失败条款分别是 4→8 `0.69x`（门限 `0.80x`）、`ops_4 > ops_2` 不成立、以及 1→2 `0.37x`。8 分片档 commit 最大延迟到 `401 ms`。同 SHA 的 macOS 主作业全绿，本变更不改 `nlos-task` 实现。比值门、三轮重试和 `WAL+FULL` 断言保持原样。
+
+CI 只改测量条件：在全仓步骤之前用 `--test-threads=1 --exact` 单独跑这一条，全仓步骤跳过同名测试。这不把隔离结果升格为新的生产能力结论。
