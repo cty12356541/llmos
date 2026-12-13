@@ -1268,6 +1268,12 @@
   scope: "独立终审核查 v0.5 §28.5 四大交付物、ROAD-E-001 零重编译跨版本升级实证、E0+E1..E7 全部 16 份证据、ledger-schema v1.3 台账一致性、零 Emoji 与全仓断链扫描、P0=0 及 §E.5.5 六项退出门满足度"
   assurance: H7
   date: "2026-11-01"
+- id: nlos-evaluation-20261213
+  path: docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
+  title: "llmos 深度评审｜从系统机制到可独立运行的应用"
+  scope: "ed4a12657 主线评审。单进程双计划物化窗口超额反例，参考应用依赖审计漏检与 16 份文件快照中的 8 个包摘要及大小核验，桌面派发源码检查及本机定向回归。未验证生产运行。"
+  assurance: H3
+  date: "2026-12-13"
 # ---------------------------------------------------------------------------
 # Stage E W82 External Dogfood Upstream Issue Report Registration
 # ---------------------------------------------------------------------------

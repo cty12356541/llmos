@@ -8,6 +8,16 @@
 >
 > 评审输入：阶段 B [W31-G](../evidence/stage-b/reviews/w31g-road-b004-gates.md)、[W33-H](../evidence/stage-b/reviews/w33h-road-b001-b002.md)、[W34-A](../evidence/stage-b/reviews/w34a-six-gate-matrix.md)；阶段 C [W67 单机退出门评审](../evidence/stage-c/reviews/w67-stage-c-exit-gates.md) + [W73 跨主机联合退出门终审](../evidence/stage-c/reviews/w73-stage-c-xhost-exit-review.md)；阶段 D [W74 独立退出门综合证据终审](../evidence/stage-d/reviews/w74-stage-d-exit-gates.md)（`ROAD-D-001` / `UI-PARITY-001` / `D-core` 八包 / 安全负路径审计）；阶段 E [W81 独立退出门综合证据终审](../evidence/stage-e/reviews/w81-stage-e-exit-gates.md)（`ROAD-E-001` / `E0..E7` 16 份证据 / `ADR-0027 VERIFIED` / `ledger-schema v1.3` 全量回填）。
 
+## 2026-12-13 复核增量
+
+[主线评审](../evidence/stage-e/reviews/nlos-evaluation-20261213.md)补充三项复验条件。历史证据保留，现有风险分级不变。
+
+下文单人维护风险引用的 224 份证据为 2026-11-22 基线。本次主线评审入账后共 225 份，阶段 E 占 31 份。实时数量见[证据索引](./evidence-index.yaml)。
+
+- `RISK-B-07` / DEL-CAP 复验不同计划共享的窗口。两个就绪节点拆到不同计划后，首轮席位从 1 增至 2。
+- `RISK-B-06` / DEL-UX 核对后台派发与授权后的真实任务，区分界面决定回执和执行回执。
+- `RISK-B-05` / `RISK-E-01` / DEL-ECO 复查样板应用依赖，验证独立旧应用原样升级后能实际运行。封存字节一致仅支持相应文件未变。
+
 ## 0. P0 声明（§6.5.5 / §C.5.5 / §D.5.5 条件 1 的 P0 半边 + 条件 3 的清零确认）
 
 **截至 2026-11-02（W81，base `a44d4cd4` + `W81`）：阶段 B、阶段 C、阶段 D（均已正式 `EXITED`）与阶段 E（技术退出门禁 1–5 全绿闭环，`READY_FOR_MAINTAINER_SIGNOFF`）全仓范围内 P0 未决风险 = 0。**

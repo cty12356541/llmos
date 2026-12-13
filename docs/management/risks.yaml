@@ -83,6 +83,8 @@
   description: "ABI/数据格式过早冻结：SABI/Task/Effect 语义未稳时冻结公共契约"
   mitigation: "SABI v1.0 9/9 基线冻结前提已于 W77-W81 闭环（8c4ad8c2a + 0d1ccce5b + bd8cf7a + 85ca119 + E-ROAD-001 H7 + W81 独立终审 H7，ADR-0027 晋升 VERIFIED，epochs/v1.0 11 向量字节锁定）；随后 W82-B1（w82-b-contract-20261116，H4）在不触动 v1.0 9 通道的前提下依 SABI v1.1 纯增量合入 3 个薄通道（LlmGateway / ToolSandbox / BlobReference，REGISTRY 共 12 通道），W82-B2/B3/B4 三服务库已完成三平台验收，W82-R3-GW-FIX（w82-r3-gateway-envelope-fix-20261121，H4）关闭 GAP-2 Part A；当前 SABI v1.0 长期冻结签署仍待人类维护者显式签字，W82-R4 全 8 通道实时挂载尚待 ADR-0028（PROPOSED）签认，故严守审慎护栏维持 partial"
   evidence_refs:
+    # 2026-12-13 复核收窄 W81 结论。长期冻结前还须按 RISK-E-01 核实应用独立性。
+    - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
     - docs/evidence/stage-b/b-schema-002-cross-language-generation.md
     - docs/evidence/stage-b/b-schema-015-registry-freeze-marker.md
     - docs/evidence/stage-b/b-plan-002-manifest-template.md
@@ -107,6 +109,7 @@
   description: "runtime 或 UI 技术锁定（分域口径 2026-10-28，W73）：执行引擎（ADR-0001/0015）与工业工作站桌面壳（ADR-0025：Z0-Z4 五平面合成、L0-L3 渐进披露、UI-PARITY-001 12 域显控同构、四入口字节级 Receipt parity）均已实证，且跨平台工作站交互战役、中日英 CJK IME 组合态探针与 1000 轮 100K 任务 O(visible_rows)<=64 零泄漏浸泡测试已于 W73 闭合（D-GUI-CAMPAIGN-001 / D-A11Y-I18N-001，U-3 退役）；残域仅保留物理 macOS 硬件触控板/眼动人工巡检与 OS 原生安装器签名公证"
   mitigation: "GUI 严格通过 ADR-0011 认证 IPC 单一控制脊柱与显式 ControlScope 通信（108 项 Tauri 句柄零旁路），四入口 receipt_hex 字节级对等（D-IPC-001）、WCAG 2.2 AA 与 zh-CN/en-US 双语零行话一致性（D-A11Y-I18N-001）及五阶段工作站 E2E 战役（D-GUI-CAMPAIGN-001）均已落库；换壳成本严格受限于前端视图层"
   evidence_refs:
+    - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
     - docs/evidence/stage-b/poc-0001-tokio-fiber-runtime.md
     - docs/evidence/stage-b/b-sandbox-001-isolation-comparison.md
     - docs/evidence/stage-b/b-gui-001-task-manager-shell.md
@@ -116,7 +119,7 @@
     - docs/evidence/stage-d/d-gui-campaign-001-cross-platform-workstation-campaign.md
     - docs/evidence/stage-d/d-road-001-non-developer-multi-app-e2e-gate.md
     - docs/evidence/stage-d/reviews/w74-stage-d-exit-gates.md
-  review_point: "W73/W74 已完成工作站 GUI 战役（闭合 U-3）、ROAD-D-001 非开发者多应用 E2E 门禁与阶段 D 独立退出评审；desktop 引入新重依赖或发布 OS 原生签名安装包前须过 README §7 选型门"
+  review_point: "W73/W74 已完成工作站 GUI 战役（闭合 U-3）、ROAD-D-001 非开发者多应用 E2E 门禁与阶段 D 独立退出评审；desktop 引入新重依赖或发布 OS 原生签名安装包前须过 README §7 选型门。DEL-UX 还需核对命令面板提交后的实际派发与同一任务回执。"
 
 - id: RISK-B-07
   category: scale-impersonation
@@ -125,6 +128,7 @@
   description: "规模目标被冷 metadata 数量冒充或以 debug/test 口径外推：以注册行/waiting Fiber 冒充 10K/100K 逻辑 TaskNode，或以单平台 debug-profile 数字冒充生产量级"
   mitigation: "阶段 B 单机 100K 逻辑节点边界已钉死；W76（e77c094，workflow_dispatch Run 40868357139 13/13 全绿）已完成 Ubuntu/macOS/Windows 三平台 CI --release 五探针实测数字回填（B-SCALE-RELEASE-001 §6.1），结合阶段 C Windows 11 x86_64 --release 实盘 SQLite WAL+FULL 8-Cell 分片 10K_LOGICAL / 100K_LOGICAL 及 1->8 子进程分片扩展基准（C-BENCH-001）；2026-11-16 W82 定时 CI 暴露 Windows Regime B 失败（43649840304，准备屏障修正 862b5ca9 后于 4fc70be1 43744122670 通过但缺逐分片时序）与 Ubuntu 主作业 Regime C 4->8 吞吐倒退 0.59x/0.51x/0.41x（43744122670，独立诊断通过为 1.03x 但原长尾根因待配对遥测取证，c-bench-readiness-20261116）；2026-11-22 W82-R4-IND 在单机 macOS --release 补齐两项算法去瓶颈：C-SCHED-002（c-sched-002-indexed-select-scale-20261122，H4）不改 SCHEMA_VERSION=9 新增 plan_nodes_state_order 覆盖索引与 MaterializationScheduler::select_bounded 6 路游标零 Temp B-Tree 归并（100K 并发提速 216x-750x / 单线程 p50=163-481us 提速 518x-745x 且与 select() 100% 等价，原 select() 诊断口保留）与 B-RUNTIME-U11（b-runtime-u11-o1-purge-and-wake-storm-20261122，H4）消除 nlos-runtime-tokio 终态 wait purge O(n^2)->O(k) 与 deliver O(1) 并实测 100K 同时唤醒风暴（wake_settle=85.971ms，4 host threads，零泄漏）；残余未证域为 Linux/Windows 三平台 CI 复跑、Linux/macOS 8-Cell 分片基准、1M_LOGICAL 裸金属/WAN、100K@50% 完整细胞回收再入场及 2026-11-16 Regime B/C 反例根因，诚实维持 partial"
   evidence_refs:
+    - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
     - docs/evidence/stage-b/b-task-scale-001.md
     - docs/evidence/stage-b/b-runtime-002-fiber-scale.md
     - docs/evidence/stage-b/b-plan-001-declaration-surface.md
@@ -135,9 +139,10 @@
     - docs/evidence/stage-c/reviews/w67-stage-c-exit-gates.md
     - docs/evidence/stage-b/b-runtime-u11-o1-purge-and-wake-storm-20261122.md
     - docs/evidence/stage-c/c-sched-002-indexed-select-scale-20261122.md
-  review_point: "W67 核入 Windows --release 8-Cell 100K_LOGICAL，W76 核入三平台 CI --release 五探针，2026-11-16 核入 c-bench-readiness-20261116 Windows Regime B 屏障修正与 Ubuntu Regime C 0.59x/0.51x/0.41x 反例，2026-11-22 核入 macOS C-SCHED-002 select_bounded 索引归并与 B-RUNTIME-U11 O(k) purge/100K 唤醒风暴实证；收集失败台对比 CPU/I/O 遥测、三平台 CI 复验、Linux/macOS 8-Cell 分片、1M_LOGICAL 裸金属或发布跨平台生产量级声明前必复审"
+  review_point: "W67 核入 Windows --release 8-Cell 100K_LOGICAL，W76 核入三平台 CI --release 五探针，2026-11-16 核入 c-bench-readiness-20261116 Windows Regime B 屏障修正与 Ubuntu Regime C 0.59x/0.51x/0.41x 反例，2026-11-22 核入 macOS C-SCHED-002 select_bounded 索引归并与 B-RUNTIME-U11 O(k) purge/100K 唤醒风暴实证；收集失败台对比 CPU/I/O 遥测、三平台 CI 复验、Linux/macOS 8-Cell 分片、1M_LOGICAL 裸金属或发布跨平台生产量级声明前必复审。DEL-CAP 优先复验多个计划共享窗口的上限，并测量驱动完整周期延迟。"
 
 - id: RISK-B-08
+  # 224 份为 2026-11-22 基线。2026-12-13 主线评审入账后共 225 份，阶段 E 占 31 份。实时计数见 evidence-index.yaml。
   category: single-person-dependency
   severity: P1
   status: open
@@ -214,13 +219,14 @@
   description: "在兼容性边界与演进规则未充分暴露前过早宣称 SABI v1.0 冻结，导致后续小版本被迫破坏契约（关联 RISK-B-05）"
   mitigation: "明确区分两层：SABI v1.0 9/9 基线已通过 E1 黄金不可变门禁（epochs/v1.0 11 向量）、E3 sabi-compat-diff 破坏性变更阻断器、E6 四款解耦生态样板与 E7 ROAD-E-001 N-1->N 零重编译升级矩阵实证，其正式长期冻结仍待维护者终批；W82-B1（w82-b-contract-20261116）在不改 v1.0 9 通道的前提下依 SABI v1.1 纯增量新增 3 个通道（REGISTRY 共 12 通道，新增 epochs/v1.1 与 v1.1-blob-20261116），W82-B2/B3/B4 库级完成、W82-R3-GW-FIX（w82-r3-gateway-envelope-fix-20261121）修复 GAP-2 Part A，全 8 通道 daemon 挂载及后续 ROAD-E-001 复验尚待 ADR-0028（PROPOSED）签认"
   evidence_refs:
+    - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
     - docs/evidence/stage-e/e-sabi-001-version-matrix-and-deprecation.md
     - docs/evidence/stage-e/e-sabi-002-five-lang-golden-corpus.md
     - docs/evidence/stage-e/e-migrate-001-static-checker-and-rollbacks.md
     - docs/evidence/stage-e/e-road-001-zero-recompile-host-upgrade-gate.md
     - docs/evidence/stage-e/w82-b-contract-20261116.md
     - docs/evidence/stage-e/w82-r3-gateway-envelope-fix-20261121.md
-  review_point: "阶段 E 退出呈批维护者签署 SABI v1.0 正式冻结、ADR-0028 签认解锁 W82-R4 全 8 通道挂载及后续每次 SABI 次版本演进 PR 时复核"
+  review_point: "2026-12-13 复核发现两个应用清单直接依赖 nlos-task 且现有门禁漏检。阶段 E 退出及 SABI v1.0 正式冻结前须按 ADR-0027 §2.4 验证树外构建与真实载荷运行。全八通道挂载及后续 SABI 次版本演进时复核。"
 
 - id: RISK-E-02
   category: security-bypass

@@ -123,6 +123,7 @@
     - docs/evidence/stage-b/reviews/w31g-road-b004-gates.md
     - docs/evidence/stage-b/reviews/w34a-six-gate-matrix.md
     - docs/evidence/stage-c/c-sched-002-indexed-select-scale-20261122.md
+    - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
   assurance: H3
   limitations:
     - "全部规模数字为 debug/test profile、单平台 macOS（release 复测、Linux/Windows 多平台与 CI 化未做）；「未完成前不得声称 PID 级 Agent 容量」——生产量级声明以 release/多平台复测为前置"
@@ -132,6 +133,7 @@
     - "故障矩阵 kill-9=页缓存存活的进程崩溃；真实断电/跨 Cell/三权威原子性未测；G6 边界 1 的 CI 半边待当前 run 35531478487 绿后解除"
     - "[后续承接] W67 C-BENCH-001 与 W76 B-SCALE-RELEASE-001（Run 40868357139）补齐 Windows --release 8-Cell 分片及三平台 CI --release 五探针基线；W79 E-TRUST-001 闭合 G3 三条件与 G4 7 类 typed selector（U-7 / U-8）；2026-11-16 c-bench-readiness-20261116.md 收录 Windows Regime B 与 Ubuntu Regime C（0.59x/0.51x/0.41x）退化反例；1M_LOGICAL 裸金属/WAN、Linux/macOS 8-Cell、O(N/S) 二级索引、PINNED tier 与 100K@50% 仍保留（U-1 / U-11）"
     - "[后续承接 2026-11-22 W82-R4-IND] c-sched-002-indexed-select-scale-20261122.md（H4）在保持 SCHEMA_VERSION = 9 不变下新增 plan_nodes_state_order 覆盖索引与 MaterializationScheduler::select_bounded 6 路单值游标零 Temp B-Tree 归并，单机 macOS --release 100K 节点（1%/5%/50%）提速 216.32x-749.87x（单线程 p50=163-481us，提速 517.85x-744.63x）且与 select() 100% 等价；原 select() 历史诊断路径、1M_LOGICAL、Linux/macOS 8-Cell、2026-11-16 CI 反例、PINNED tier 与 100K@50% 完整细胞回收再入场仍保留（U-1 / U-11）"
+    - "[复核 2026-12-13] 全局物化窗口未守住。窗口 1 时两个独立计划各获一个席位。选择器基准只覆盖局部查询，常驻驱动仍调用 select()。"
   source: "stage-b-progress.md §6 ROAD-B-004 行（base a01fd57）；W31-G 评审：G1–G6 全 SATISFIED-WITH-BOUNDARIES、无一 NOT-SATISFIED；W34-A §4 维持裁决（具名边界随裁定带入 limitations）"
 
 - requirement_id: ROAD-B-005
@@ -1955,9 +1957,11 @@
     - docs/evidence/stage-d/d-road-001-non-developer-multi-app-e2e-gate.md
     - docs/evidence/stage-d/d-gui-campaign-001-cross-platform-workstation-campaign.md
     - docs/evidence/stage-d/reviews/w74-stage-d-exit-gates.md
+    - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
   assurance: H4
   limitations:
     - "已实证非开发者在 L0/L1/L2 零内部架构行话（0 CausalCone/LeaseEpoch/TypedIntent/0x1F/TaskAttempt/ExecutionFiber/receipt_hex）与零 Emoji 下持续使用多应用 4px 平铺、Ctrl+Space 自然语言跨应用目标与歧义澄清、Z4 350ms 安全授权、L1 16 态任务流与 L2 单行按需归因抽屉、L3 正交 DAG 编辑重授权、通知 ActionToken 核销、Ctrl+K 0x1F 零写搜索、ChooserGrant 保存与 [DUI-OFFLINE-001] 断网自治恢复；物理 macOS 触控板硬件巡检与 OS 原生安装器签名公证属发布部署边界"
+    - "[复核 2026-12-13] 上列桌面结论限于各自受测场景。命令面板提交与确认回调未见真实任务派发，预置通知不证明同一用户任务已推进。"
   source: "stage-d-progress.md §D.1.1/§D.5.5 ROAD-D-001 + W74 独立退出评审（W69-W74，base 40f9967a）：PARTIAL_PASS（SATISFIED-WITH-BOUNDARIES）"
 
 - requirement_id: UI-PARITY-001
@@ -2155,10 +2159,12 @@
     - docs/evidence/stage-e/e-market-001-reference-apps-and-drivers.md
     - docs/evidence/stage-e/reviews/w81-stage-e-exit-gates.md
     - docs/evidence/stage-e/e-eco-001-road-a003-pure-code-no-model-20261122.md
+    - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
   assurance: H7
   limitations:
     - "SATISFIED-WITH-BOUNDARIES：已在本地确定性多纪元宿主矩阵上实证冻结签名 N-1（target_sabi_epoch=1）参考多组件应用与用户态驱动在主系统原地升级至 N 后零重编译/零重打包/零重签完成状态恢复、能力续期、IPC、nlos-compat-shim 垫片协商、驱动热插拔、回滚与零残留卸载；公网多租户云市场分发、商业法币计费及维护者签署 SABI v1.0 / EXITED 批复保持显式边界"
     - "[后续承接 2026-11-22 W82-R4-IND] e-eco-001-road-a003-pure-code-no-model-20261122.md（H4）实证单机 macOS arm64 下无模型纯代码应用（零 LLM/HTTP 客户端 crate、双跳 .env_clear() 零密钥/代理变量）端到端安装、Fast 写 Artifact Rev 1、真实 SIGKILL 恢复写 Rev 2 与门控卸载/双版本保留闭环（nlos-slice-k 129 passed / 18 ignored）；仍属仓内无头构造性闭环，Linux/Windows 实机与外部独立第三方生态验收（DEL-ECO / DEL-DIST，H8=0）及维护者签认 ADR-0028 / SABI v1.0 保持显式边界"
+    - "[复核 2026-12-13] 撤回参考应用零内部依赖的推断。两应用直接路径依赖 nlos-task，违反 ADR-0027 §2.4。原升级结论限于受测封存、协议与状态，独立旧程序继续执行未证实。"
   source: "stage-e-progress.md §E.1.1 / §E.2.2 E7 / §E.5.5 ROAD-E-001（W81）：PARTIAL_PASS"
 
 - requirement_id: COMPAT-VER-001
@@ -3149,10 +3155,12 @@
     - docs/evidence/stage-e/e-market-002-desktop-store-transparency-ui.md
     - docs/evidence/stage-e/e-security-001-h7-supply-chain-and-revocation-adversarial.md
     - docs/evidence/stage-e/e-eco-001-road-a003-pure-code-no-model-20261122.md
+    - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
   assurance: H7
   limitations:
     - "SATISFIED-WITH-BOUNDARIES：工作包 E6（W80 / M-E4）已交付双层不可信 Wasm 强沙箱（54/54 测试，闭合 U-9）、2 款参考多组件应用 + 2 款用户态驱动及 16/16 字节确定性封存 N-1 基准包、桌面实心商店 L1/L2/L3 透明面板与 Z4 联动（1933 断言）及 H7 供应链/吊销六类攻击对抗回归；Linux/macOS #[cfg(unix)] 沙箱分支由远端三平台 CI 常态守护"
     - "[后续承接 2026-11-22 W82-R4-IND] e-eco-001-road-a003-pure-code-no-model-20261122.md（H4）新增 ROAD-A-003 / NLOS-GEN-001 无模型纯代码应用端到端套件（road_a003_pure_code_e2e：零 LLM/HTTP 客户端依赖、双跳 .env_clear() 零密钥泄漏、SIGKILL 恢复写 Rev 2 与门控卸载 Artifact 保留，nlos-slice-k 129 passed / 18 ignored）；仍属仓内单机 macOS 构造性闭环，Linux/Windows 实机与外部独立第三方团队生态交付验收（DEL-ECO / DEL-DIST，H8=0）显式保留"
+    - "[复核 2026-12-13] 两份参考应用清单均直接依赖 nlos-task，应用构建独立性不满足 ADR-0027 §2.4。Wasm 与供应链对抗记录按原范围保留。"
   source: "stage-e-progress.md §E.2.2 E6（W80）：PARTIAL_PASS"
 
 - requirement_id: E-UPGRADE-GATE-ROADE001
@@ -3168,7 +3176,9 @@
     - docs/evidence/stage-e/e-road-001-zero-recompile-host-upgrade-gate.md
     - docs/evidence/stage-e/e-ledger-001-v13-conformance-audit.md
     - docs/evidence/stage-e/reviews/w81-stage-e-exit-gates.md
+    - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
   assurance: H7
   limitations:
     - "SATISFIED-WITH-BOUNDARIES：工作包 E7（W81 / M-E5）已交付 ROAD-E-001 主系统 N-1->N 零重编译升级全链路门禁、ledger-schema v1.3 机械覆盖率核验器及阶段 E 独立退出终审；阶段 E 顶层状态仍需维护者审阅全部退出门证据后正式批复 EXITED"
+    - "[复核 2026-12-13] 门禁未对应用检查 nlos-task 禁项。两个应用入口经 MockProvider 生成回执，禁止外推为独立第三方程序的二进制兼容实证。"
   source: "stage-e-progress.md §E.2.2 E7 / §E.3.2 W81（W81）：PARTIAL_PASS"
