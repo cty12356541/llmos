@@ -1303,7 +1303,7 @@
 - id: e-sdk-001-installed-channel-20261213
   path: docs/evidence/stage-e/e-sdk-001-installed-channel-20261213.md
   title: "E-SDK-001 Python 安装包与本地通道重连验证"
-  scope: "macOS arm64 上 Python 3.12 和 3.13 离线安装本地 wheel，在独立环境真实认证调用 channel，核对旧令牌拒绝、同键重放与重连后单条交付。无注册表发布或全服务声明。"
+  scope: "macOS arm64 上隔离构建依赖，Python 3.12 和 3.13 离线安装本地 wheel，在独立环境真实认证调用 channel，核对旧令牌拒绝、同键重放与重连后单条交付。无注册表发布或全服务声明。"
   assurance: H4
   date: "2026-12-13"
 # ---------------------------------------------------------------------------

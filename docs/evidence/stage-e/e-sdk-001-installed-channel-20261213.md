@@ -38,3 +38,20 @@ sequence=1 replayed=1 reconnected=1 received=1 bytes=22
 ```
 
 [常规 CI](../../../.github/workflows/rust-cross-platform.yml)加入 Python 3.13 下三平台重跑。是否通过按对应提交的作业回执判断。Windows 命名管道和进程收尾与 Unix 分开验收，Windows 的终止动作不证明优雅退出。此项没有覆盖服务进程重启、全八通道挂载、第三方独立安装、注册表发布或长期支持。
+
+## 03　隔离构建依赖与失败传播
+
+2026-12-13 · `D13-CI-LOCK`、`D13-SDK-RECIPE` · 基线 `0f75f150f`
+
+重跑时发现，单独升级 `setuptools` 和 `wheel` 会保留调用环境的 `packaging 25.0`，与清单指定的 `26.4` 不同。现在 CI 与[复验命令](../../../sdk/python/README.md#test-a-wheel-against-a-local-daemon)先创建空的构建环境，安装清单中的 7 个固定版本，再创建只消费 wheel 的独立环境。原环境保留 25.0，构建环境使用 26.4。正常退出和依赖缺失退出均已核对临时目录清理。
+
+README 属于 wheel 元数据。第 02 节的摘要对应 `2d8c66e13`。本轮更新说明后，集成人用 Python 3.12.13 构建一次、3.13.12 两次，独立复核者用 3.13.12 再跑一次。四次都有相同的 23 项隔离导入和单条 22 字节通道结果。另存的开发包与这四份摘要一致。原 SDK 49 项、生成文件 12 项与导入 27 项重跑通过。
+
+```text
+nlos_sdk-0.1.0-py3-none-any.whl
+sha256 8fe5e9918b394b5781d17fb4041543255478a70583d4160ad43637eb37ddd22a
+```
+
+[工作流](../../../.github/workflows/rust-cross-platform.yml)在工具准备成功且未取消时，允许 SDK、示例依赖获取和各自的检查分别回报结果。升级与树外构建须先取得示例依赖。任一步失败仍使作业失败。桌面端的 Rust 检查和测试使用 `--locked`。主工作区先前的测试命令保持原样，未据此推断所有步骤均锁定。
+
+本地 `actionlint` 与 Bash 语法检查通过。为三个系统分支分别注入命令失败，42 处都传回原退出码。各目标的 7 个 Python 3.13 依赖包已核版本。路径分支模拟与下载检查不能替代 Windows、Linux 作业。上述摘要仅用于比对这批 macOS 本机构建。

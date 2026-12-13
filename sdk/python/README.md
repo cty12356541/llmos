@@ -35,29 +35,44 @@ Notes:
 
 ## Test a wheel against a local daemon
 
-Run the preparation commands from the repository root in a disposable Python
-3.11+ environment with pip 22.3+ and a Rust toolchain. Use an empty wheel
-directory for the current platform. Only preparation needs network access
-when the Cargo and pip caches are empty.
+Run this from the repository root in Bash on macOS or Linux, or Git Bash on
+Windows. Use the repository's Rust toolchain and Python 3.11+ with `venv` and
+pip 22.3+. CI uses Python 3.13. Set `PYTHON` to select a specific interpreter.
+Cargo and `pip download` may need network access during preparation.
 
 ```bash
-cargo build --locked -p nlos-system-control --features daemon --bin system-control-daemon
-wheels="$(mktemp -d)"
-python -I -B -m pip download --only-binary=:all: -d "$wheels" -r sdk/python/scripts/requirements-verify.txt
-python -I -B -m pip install --no-index --find-links "$wheels" --upgrade setuptools wheel
-daemon=target/debug/system-control-daemon
-if [[ -f "$daemon.exe" ]]; then daemon="$daemon.exe"; fi
-python -I -B sdk/python/scripts/verify_wheel_daemon.py --daemon "$daemon" --wheelhouse "$wheels"
+(
+  set -e
+  cargo build --locked -p nlos-system-control --features daemon --bin system-control-daemon
+  scratch="$(mktemp -d)"
+  trap 'rm -rf -- "$scratch"' EXIT
+  requirements=sdk/python/scripts/requirements-verify.txt
+  builder="$scratch/builder"
+  wheels="$scratch/wheels"
+  interpreter="${PYTHON:-python3}"
+  py="$builder/bin/python"
+  daemon="${CARGO_TARGET_DIR:-target}/debug/system-control-daemon"
+  if [[ "$OSTYPE" == msys* ]]; then
+    interpreter="${PYTHON:-python}"
+    py="$builder/Scripts/python.exe"
+    daemon="$daemon.exe"
+  fi
+  "$interpreter" -I -B -m venv "$builder"
+  "$py" -I -B -m pip download --only-binary=:all: -d "$wheels" -r "$requirements"
+  "$py" -I -B -m pip install --no-index --find-links "$wheels" -r "$requirements"
+  "$py" -I -B sdk/python/scripts/verify_wheel_daemon.py --daemon "$daemon" --wheelhouse "$wheels"
+)
 ```
 
-The verifier builds a wheel from a temporary source copy, deletes the copy
-and installs only local wheels into a new environment outside the checkout.
+The fresh builder installs all pinned dependencies, including `packaging`.
+The verifier builds the SDK offline from a temporary source copy and installs
+only local wheels into a separate environment outside the checkout.
 The [client](scripts/wheel_daemon_client.py) authenticates with a fresh test
 identity, negotiates the channel service, rejects a stale write, retries a
 write with the same key and reconnects. Expect `replayed=1 reconnected=1
 received=1 bytes=22`. A missing dependency fails the installation. Temporary
-state, the key and the test runtime are removed on exit. The wheel directory
-you supplied remains available.
+state, the test key, both environments and the downloaded wheels are removed
+on exit. The caller's Python environment and Cargo build outputs are retained.
 
 This checks a local development build. Registry distribution, other services
 and recovery after a daemon restart require separate tests.

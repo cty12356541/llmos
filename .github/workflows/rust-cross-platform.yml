@@ -41,6 +41,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Rust toolchain
+        id: rust_setup
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy,rustfmt
@@ -55,6 +56,7 @@ jobs:
           cache: npm
 
       - name: Install Python
+        id: python_setup
         uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -140,22 +142,35 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace
 
+      # Collect independent results after a test failure. A failed step still
+      # fails the job. Both setup steps require a successful checkout.
       - name: Exercise installed Python SDK against a local daemon
+        if: ${{ !cancelled() && steps.rust_setup.outcome == 'success' && steps.python_setup.outcome == 'success' }}
         run: |
           cargo build --locked -p nlos-system-control --features daemon --bin system-control-daemon
+          requirements=sdk/python/scripts/requirements-verify.txt
+          builder="$RUNNER_TEMP/nlos-builder"
           wheels="$RUNNER_TEMP/nlos-wheelhouse"
-          python -I -B -m pip download --only-binary=:all: -d "$wheels" -r sdk/python/scripts/requirements-verify.txt
-          python -I -B -m pip install --no-index --find-links "$wheels" --upgrade setuptools wheel
+          python -I -B -m venv "$builder"
+          py="$builder/bin/python"
           daemon=target/debug/system-control-daemon
-          if [[ "$RUNNER_OS" == "Windows" ]]; then daemon="$daemon.exe"; fi
-          python -I -B sdk/python/scripts/verify_wheel_daemon.py --daemon "$daemon" --wheelhouse "$wheels"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            py="$builder/Scripts/python.exe"
+            daemon="$daemon.exe"
+          fi
+          "$py" -I -B -m pip download --only-binary=:all: -d "$wheels" -r "$requirements"
+          "$py" -I -B -m pip install --no-index --find-links "$wheels" -r "$requirements"
+          "$py" -I -B sdk/python/scripts/verify_wheel_daemon.py --daemon "$daemon" --wheelhouse "$wheels"
 
       - name: Fetch locked example dependencies for all targets
+        id: example_deps
+        if: ${{ !cancelled() && steps.rust_setup.outcome == 'success' && steps.python_setup.outcome == 'success' }}
         run: |
           cargo fetch --locked --manifest-path examples/ecosystem-apps/Cargo.toml
           cargo fetch --locked --manifest-path examples/ecosystem-drivers/Cargo.toml
 
       - name: Test Stage E ROAD-E-001 zero-recompile host upgrade gate
+        if: ${{ !cancelled() && steps.example_deps.outcome == 'success' }}
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: |
@@ -163,6 +178,7 @@ jobs:
           python scripts/run_road_e001_upgrade_matrix.py
 
       - name: Test reference apps and drivers inside and outside the source tree
+        if: ${{ !cancelled() && steps.example_deps.outcome == 'success' }}
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: |
@@ -269,13 +285,13 @@ jobs:
         working-directory: desktop
 
       - name: Clippy (dev-fixture)
-        run: cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --features dev-fixture --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path desktop/src-tauri/Cargo.toml --features dev-fixture --all-targets -- -D warnings
 
       - name: Rust fmt check
         run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --all -- --check
 
       - name: Integration tests (dev-fixture)
-        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --features dev-fixture --no-fail-fast
+        run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --features dev-fixture --no-fail-fast
 
   scale-probe:
     # GitHub Actions 不支持按 job 声明触发器，用 if 限定：
