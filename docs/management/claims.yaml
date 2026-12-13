@@ -2311,6 +2311,7 @@
     - crates/nlos-up/tests/bootstrap_smoke.rs
     - tests/conformance/schema/test_sabi_compat_diff_gate.py
   evidence_refs:
+    - docs/evidence/stage-e/reviews/w82-r5-20261213.md
     - docs/evidence/stage-e/e-trial-001-llm-http-driver.md
     - docs/evidence/stage-e/e-sabi-001-version-matrix-and-deprecation.md
     - docs/evidence/stage-e/e-market-001-reference-apps-and-drivers.md
@@ -2318,6 +2319,7 @@
     - docs/evidence/stage-e/w82-r3-gateway-envelope-fix-20261121.md
   assurance: H4
   limitations:
+    - "[2026-12-13] R5 候选 390064145 未合入。本地模型端点仅响应固定输入，尚无真实子进程消费与退出撤销证据。"
     - "SATISFIED-WITH-BOUNDARIES：微内核保持零厂商 LLM API 与零应用市场框架侵入，nlos-up 试用栈与 OpenAI/MCP 生态驱动均严格运行于用户态 DriverProvider + EnforcementShim 边界之外；商业多供应商云路由属 E-deferred"
     - "[后续承接] W82-B2（w82-b2-llm-gateway-20261116.md）交付 LLMGatewayService 库级实现，W82-R3-GW-FIX（w82-r3-gateway-envelope-fix-20261121.md，H4）已修复 Gateway::handle_wire 与 nlos.sabi.Envelope 对齐（GAP-2 Part A）；GAP-2 Part B（attenuate_budget / ChildSessionBinding）与 GAP-1 / GAP-3 待 ADR-0028 签认后完成 Daemon 全 8 通道实时挂载"
   source: "stage-e-progress.md §E.1.1 / §E.2.2 E0,E1,E6（W77-PRE..W80）：PARTIAL_PASS"
@@ -2353,12 +2355,14 @@
     - crates/nlos-migrate/tests/static_checker.rs
     - crates/nlos-certify/tests/certify_pipeline_gate.rs
   evidence_refs:
+    - docs/evidence/stage-e/reviews/w82-r5-20261213.md
     - docs/evidence/stage-e/e-shim-001-out-of-core-epoch-adapter.md
     - docs/evidence/stage-e/e-migrate-001-static-checker-and-rollbacks.md
     - docs/evidence/stage-e/e-certify-001-automated-conformance-and-uninstall-gate.md
     - docs/evidence/stage-e/w82-b3-tool-service-20261116.md
   assurance: H4
   limitations:
+    - "[2026-12-13] R5 候选 390064145 未合入。工具取消仍缺取消代次、重试回执和持久终态唤醒的完整验证。"
     - "SATISFIED-WITH-BOUNDARIES：已在兼容垫片、nlos-migrate 静态审计、Gate 1 商店认证门与 mcp-bridge-driver 中强制保留 UNCERTAIN 终态并校验同幂等键对账契约；物理外部硬件设备在途擦除不在软件对账范围内"
   source: "stage-e-progress.md §E.1.1 / §E.2.2 E2,E3,E5（W78-W80）：PARTIAL_PASS"
 
@@ -2454,6 +2458,7 @@
     - tests/conformance/ipc
     - crates/nlos-compat-shim/tests/mount_and_protocol_translation.rs
   evidence_refs:
+    - docs/evidence/stage-e/reviews/w82-r5-20261213.md
     - docs/evidence/stage-e/e-sabi-002-five-lang-golden-corpus.md
     - docs/evidence/stage-e/e-shim-001-out-of-core-epoch-adapter.md
     - docs/evidence/stage-e/e-dogfood-001-qq-agent-l015-channel-payload-bound.md
@@ -2461,6 +2466,7 @@
     - docs/evidence/stage-e/w82-b4-blob-service-20261116.md
   assurance: H4
   limitations:
+    - "[2026-12-13] R5 候选 390064145 未合入。八个服务名与本地回环成功不代表外部消费者或合流结果。"
     - "SATISFIED-WITH-BOUNDARIES：已实证传输无关 SABI 帧封装与 nlos-compat-shim 旧版本消息无损转译（零特权旁路）；跨数据中心广域网传输优化不在阶段 E 核心范围内"
   source: "stage-e-progress.md §E.1.1 / §E.2.2 E1,E2（W77-W78）：PARTIAL_PASS"
 

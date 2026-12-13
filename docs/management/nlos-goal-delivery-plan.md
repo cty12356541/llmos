@@ -39,7 +39,7 @@
 
 </details>
 
-- 阶段 E 仍为 `IN_PROGRESS`，H8 为零。W81 与 [W82 首波](./stage-e-progress.md#2026-11-16-首波执行)保留历史范围。[评审 §06](../evidence/stage-e/reviews/nlos-evaluation-20261213.md)记录了分支差异。本轮另行核对两端 ADR-0028，§4 和 DEL-BASE 中的原待签项先按[首个双周](#首个双周)核实既有决定。
+- 阶段 E 仍为 `IN_PROGRESS`，H8 为零。W81 与 [W82 首波](./stage-e-progress.md#2026-11-16-首波执行)保留历史范围。[评审 §06](../evidence/stage-e/reviews/nlos-evaluation-20261213.md)记录了分支差异。[本轮复验](../evidence/stage-e/reviews/w82-r5-20261213.md)已核实候选的四项决定，后续沿用。
 - 本文安排交付顺序、工作包与验收。`DEL-*` 承接 B/C/D/E，不增设阶段或需求。进度归各阶段进度单，规范归 v0.5，决策归 ADR，事实归提交与证据，风险和声明分别归 `risks.yaml` 和 `claims.yaml`。裸机运行不构成前置条件。
 
 ## 2. 全局约束、派发和准出规则
@@ -186,11 +186,12 @@ flowchart TD
 
 ### W82-INT-DOGFOOD-E2E：系统挂载、撤销联动与真实消费者
 
-**单一集成人负责，另由独立审查人复核故障与权限边界。** 外部仓负责人维护 qq-agent。正式验收依赖 B82-INT 及三项前置契约、库和策略。以下清单沿用 W82-R3 基线，先核实 R5 已记录的签认和实测，只补未覆盖项，再决定 W82 是否完成。
+**单一集成人负责，另由独立审查人复核故障与权限边界。** 外部仓负责人维护 qq-agent。正式验收依赖 B82-INT 及三项前置契约、库和策略。以下清单保留 W82-R3 当时的状态，后续按 R5 复验补齐未覆盖项。
 **R/W**：R=各车道回执；W=`crates/nlos-system-control/**`、`crates/nlos-compat-shim/src/sabi_adapter.rs`、Studio 徽标实际文件、根依赖/锁文件、W82 Evidence 与共享治理台账。qq-agent 是单独 Task/write-set，取得对应仓授权后执行，不隐式扩大本仓权限。
 - [x] 预检阶段（`W82-INT-WAVE2` `IN_PROGRESS / PARTIAL`）已完成 `nlos-compat-shim` 三保留名映射、Daemon 令牌吊销联动进程树回收（`SystemControlDaemon::reclaim_revoked_capability_workers`）、14 处「13→14 导入」勘误清零与 4 份新证据入账；同时固化阻塞全 8 通道挂载的三项源码前置缺口（`BlobReferenceService` sidecar/非空摘要、`Gateway::handle_wire` schema 与 `attenuate_budget` `ChildSessionBinding`、`CapabilityRights` 分服务策略签认，见 [W82-INT 预检与签认清册](../evidence/stage-e/w82-int-precheck-20261121.md)）。
 - [x] `W82-R3` 增量修复与架构定稿草案（`2026-11-21`）：已完成 `GAP-2 Part A` 网关 `Envelope` 编解码对齐修复（[W82-R3-GW-FIX](../evidence/stage-e/w82-r3-gateway-envelope-fix-20261121.md)，`H4`）并起草 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md)（`PROPOSED / DESIGN`，推荐方案 `1A/2A/3A/4`），待人类维护者显式签认后进入 `W82-R4` 实施 `GAP-1 / GAP-2 Part B / GAP-3`。
-- [ ] 待维护者签认 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 并完成上述剩余前置修复后：挂载全 8 通道服务、认证 principal→会话槽位→权威 CapabilityId 与 C 根 ID，验证签名与 custody 输送、受信 workspace resolver、Blob 大参数 materializer 和重启接线，并完成双 Worker 快慢双脑与外部 `qq-agent` 消费闭环。
+- [x] `W82-R5-INT-E2E` 的[候选分支复验](../evidence/stage-e/reviews/w82-r5-20261213.md)完成。已登记的四项选择沿用。候选、规划基线、合流预演和主线证据仍分别记录。
+- [ ] 合流前补齐进程退出撤销、取消代次与回执、持久终态唤醒。合流后按主线吞吐判据重验 8 通道服务、认证 principal→会话槽位→权威 CapabilityId 与 C 根 ID，验证签名与 custody 输送、受信 workspace resolver、Blob 大参数 materializer 和重启接线，并完成双 Worker 快慢双脑与外部 `qq-agent` 消费闭环。
 - [ ] 真实消费者验证零应用明文 provider key、自建预算库/防火墙/supervisor 可退役；逐个核对旧实现删改与替代路径。模拟消费者可以先验接口，不能代替 qq-agent 真实回执或独立生态。
 - [ ] 执行 `cargo test -p nlos-system-control --features daemon`、`cargo test --workspace`、`python scripts/run_road_e001_upgrade_matrix.py`，核对 8 个 N-1 冻结包、16 份封存制品及零源码修改/重编译/重签；新服务失败、吊销、重启与旧客户端兼容必须同时覆盖。
 - [ ] 补跑受影响 CI/定时门，运行 `python scripts/lint_claims.py`、`python tools/verify_stage_e_ledger_coverage.py --mode strict`、`git diff --check`。按最终 SHA 汇总每车道 Evidence，更新 stage E/claims/risks/index 与 L0，独立终审后才晋升 W82；E 正式退出仍是另一个人类决定。
@@ -207,7 +208,8 @@ flowchart TD
 - [x] `DEL-CAP-WINDOW` [三轮复验](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)通过。实际批准与占用均为 1、1、2。[万节点整轮对照](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)通过后，常驻驱动已用有界选择，保留全量诊断。
 - [x] `DEL-SDK-API` 首个[树外客户端](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md)已在 macOS 用 Python 3.12、3.13 完成真实通道调用、同键重放与重连。Python 保持内部候选，待验证其他服务和发行安装。
 - [x] `DEL-UX-TRACE` [复现了两处派发缺口](../evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md)。命令面板明确未提交，已验证工作站会话、草稿与目录隔离。创建新任务仍待接线。
-- [x] `DEL-CTRL-REPLAY` [原号查回执](../evidence/stage-d/d-ipc-002-command-ownership-20261213.md)通过。已验证同一服务进程内断开重连、身份隔离、同号变参拒绝和四入口独立对照。重启恢复另验。 `DEL-CTRL-NL` 已用独立命令号在同一目标上依次暂停和恢复。
+- [x] `DEL-CTRL-REPLAY` [原号查回执](../evidence/stage-d/d-ipc-002-command-ownership-20261213.md)通过。已验证同一服务进程内断开重连、身份隔离、同号变参拒绝和四入口独立对照。重启恢复另验。`DEL-CTRL-NL` 已用独立命令号在同一目标上依次暂停和恢复。
+- [x] `W82-R5-SNAPSHOT-CROSSCHECK` [七组数据双判与八通道对照](../evidence/stage-e/reviews/w82-r5-20261213.md)完成。候选继续返修，未并入主线。
 
 **用一份报告复现两处问题。** 把两个独立处理步骤拆到两个计划。全局窗口为 1 时，最多一个步骤先进入执行准备。再让两个样板应用接受独立构建审计，故意引入内部库时必须拒绝。先按[评审附件](../evidence/stage-e/reviews/nlos-evaluation-20261213-artifacts/window.rs)和原清单复现，保留失败版本。首轮只需最小输入，完整报告在第 60 天验收。
 
@@ -225,7 +227,7 @@ flowchart TD
 
 **依赖如何查。** 按 [ADR-0027 §2.4](./adrs/0027-stage-e-sabi-long-term-compatibility-and-store-governance.md#L151)逐包检查解析后的依赖图，覆盖 `nlos-task`、`nlos-cell` 等私有路径。把测试宿主与交付包分开。在 SDK 缺接口时，保留失败样本并把最小公开接口交给 SDK 负责人。禁止靠改白名单或重封旧包通过。
 
-**分支如何合流。** 比对本地 main 与 `feat/w82-wave5-eight-channel-mount`，共同基线为 `ed4a12657`。主线 `ac3012de2` 上 ADR-0028 仍为草案，[候选 `390064145` 的 ADR](https://github.com/cty12356541/llmos/blob/39006414537c0080a7262f68aee1404928832e43/docs/management/adrs/0028-w82-int-service-authorization-and-wire-binding.md#L3) 已记载签认及八服务挂载，`llm_chat` 仍返回 `NOT_SUPPORTED`。任务面板和候选记录的版本不同。开工重取两端版本，核验签认原文和适用范围，已覆盖的决定沿用。独立检查吞吐阈值变化，在同一负载下同时报告新旧判据。合流保留 12 月反例与收窄的声明，重验协议、黄金语料、三平台、权限、重启和兼容。外部回复及授权的 `qq-agent` 实测单列。
+**分支如何合流。** [R5 记录](../evidence/stage-e/reviews/w82-r5-20261213.md)核实共同基线 `ed4a12657` 和候选 `390064145`。保留主线按连接绑定的控制命令归属和候选的异步处理，先修子进程退出与工具取消。作业隔离独立评审，保留原性能门。合流保留 12 月反例与收窄的声明，重验协议、黄金语料、三平台、权限、重启和兼容。外部回复及授权的 `qq-agent` 实测单列。
 
 ### 前 90 天的三次验收
 
@@ -270,7 +272,7 @@ flowchart TD
 
 **架构与事实核验负责人**可独立于 W82 核对 v0.5、进度、声明、风险和证据，按各权威对象分配修订。各包定范围前复查差距。覆盖审计表 3B 的签认前提按 R5 对照结果判定，已有合规决定直接沿用。
 - [x] 已完成首轮只读覆盖审计产出 [DEL-BASE 规范到实际产品覆盖审计报告](./del-base-coverage-audit.md)，覆盖“需求→能力→现有 Evidence→缺口→本计划包→release profile”映射、逐条核对 U-1..U-14 与风险台账，并在本计划与 [README](./README.md) 挂接索引入口；**`W82-R3` 已完成表 3A 共享台账首轮校准**（注册 3 份新证据至 `220`、将 17 份零引用已入库证据回填至 `claims.yaml`、并同步校准 `ADR-0027` / `w82-b-design-draft` / `language-sdk-support-plan` / `risks` / `exit-unknown-risks`）；**`2026-11-22` `W82-R4-IND` 已同步 4 路独立工程加固实证至 `224` 份证据**（回填 `claims.yaml`、`risks.yaml`、`del-res-resource-profile.md`、`exit-unknown-risks.md`）。
-- [ ] 待结合 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md)（`PROPOSED`，待人类维护者批复 `1A/2A/3A/4` 以解锁全 8 通道 Daemon 实时挂载）签认、`W82-R4` 实施复验与后续交付包启动窗口，按权威对象继续闭环表 3B 与架构缺口修订。验收：§1.1 十类完整性目标与 §28 全部 ROAD 门有归属，未知项有 owner/调查命令/裁定条件；`lint_claims.py` 与 strict 覆盖率通过。不得用全局百分比或同名第二份规范替代缺口。
+- [ ] 沿用候选已登记的 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 决定，结合 W82-R5 返修和合流树实测，按权威对象继续闭环表 3B 与架构缺口修订。验收：§1.1 十类完整性目标与 §28 全部 ROAD 门有归属，未知项有 owner/调查命令/裁定条件；`lint_claims.py` 与 strict 覆盖率通过。不得用全局百分比或同名第二份规范替代缺口。
 
 ### DEL-DIST：独立发行、安装和升级（承接 B/D/E）
 

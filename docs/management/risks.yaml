@@ -81,10 +81,11 @@
   severity: P1
   status: partial
   description: "ABI/数据格式过早冻结：SABI/Task/Effect 语义未稳时冻结公共契约"
-  mitigation: "SABI v1.0 9/9 基线冻结前提已于 W77-W81 闭环（8c4ad8c2a + 0d1ccce5b + bd8cf7a + 85ca119 + E-ROAD-001 H7 + W81 独立终审 H7，ADR-0027 晋升 VERIFIED，epochs/v1.0 11 向量字节锁定）；随后 W82-B1（w82-b-contract-20261116，H4）在不触动 v1.0 9 通道的前提下依 SABI v1.1 纯增量合入 3 个薄通道（LlmGateway / ToolSandbox / BlobReference，REGISTRY 共 12 通道），W82-B2/B3/B4 三服务库已完成三平台验收，W82-R3-GW-FIX（w82-r3-gateway-envelope-fix-20261121，H4）关闭 GAP-2 Part A；当前 SABI v1.0 长期冻结签署仍待人类维护者显式签字，W82-R4 全 8 通道实时挂载尚待 ADR-0028（PROPOSED）签认，故严守审慎护栏维持 partial"
+  mitigation: "SABI v1.0 9/9 基线冻结前提已于 W77-W81 闭环（8c4ad8c2a + 0d1ccce5b + bd8cf7a + 85ca119 + E-ROAD-001 H7 + W81 独立终审 H7，ADR-0027 晋升 VERIFIED，epochs/v1.0 11 向量字节锁定）；随后 W82-B1（w82-b-contract-20261116，H4）在不触动 v1.0 9 通道的前提下依 SABI v1.1 纯增量合入 3 个薄通道（LlmGateway / ToolSandbox / BlobReference，REGISTRY 共 12 通道），W82-B2/B3/B4 三服务库已完成三平台验收，W82-R3-GW-FIX（w82-r3-gateway-envelope-fix-20261121，H4）关闭 GAP-2 Part A；当前 SABI v1.0 长期冻结签署仍待人类维护者显式签字，主线 ADR-0028 文本为 PROPOSED，R5 候选已记载 1A/2A/3A/4 签认。候选挂载的本机观测与长期冻结分开，保留 partial"
   evidence_refs:
     # 2026-12-13 复核收窄 W81 结论。树外构建已复验。按 RISK-E-01 继续核实真实旧程序运行。
     - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
+    - docs/evidence/stage-e/reviews/w82-r5-20261213.md
     - docs/evidence/stage-e/e-eco-002-isolated-builds-20261213.md
     - docs/evidence/stage-b/b-schema-002-cross-language-generation.md
     - docs/evidence/stage-b/b-schema-015-registry-freeze-marker.md
@@ -101,7 +102,7 @@
     - docs/evidence/stage-e/w82-b3-tool-service-20261116.md
     - docs/evidence/stage-e/w82-b4-blob-service-20261116.md
     - docs/evidence/stage-e/w82-r3-gateway-envelope-fix-20261121.md
-  review_point: "SABI v1.0 9/9 基线冻结技术前提已闭环（待人类维护者显式签字）；W82-B1 已纯增量扩至 12 通道且 W82-B2/B3/B4 库级完成；呈请维护者签认 SABI v1.0 长期冻结及 ADR-0028（1A/2A/3A/4）解锁 W82-R4 全 8 通道挂载与 ROAD-E-001 回归时复审"
+  review_point: "沿用候选已记录的四项决定。按原吞吐标准复验合流树、受管子进程退出撤销、工具取消与唤醒及真实外部消费者。ROAD-E-001 仍需实际运行同一份升级前程序。长期冻结另由人类维护者签署。"
 
 - id: RISK-B-06
   category: runtime-ui-lockin

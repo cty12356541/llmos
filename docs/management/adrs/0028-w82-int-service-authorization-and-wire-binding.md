@@ -1,5 +1,7 @@
 # ADR-0028：W82-INT 三新服务权限映射、线端命令签名、子预算绑定与实时挂载架构决策
 
+> 2026-12-13 分支核对。以下是主线留存的 11 月 21 日草案。[R5 复验](../../evidence/stage-e/reviews/w82-r5-20261213.md)确认候选 `bd411c1c4` 已登记 1A、2A、3A、4 的选择，沿用该记录。候选实现和决策文本尚未合流。
+
 - **状态**：**PROPOSED**（DESIGN 草案 — 尚未获人类维护者批准；在维护者签认前，daemon 侧对 GAP-1/GAP-2B/GAP-3 与三新服务挂载保持 fail-closed，严禁跳过本 ADR 绕过安全边界）
 - **日期**：2026-11-21
 - **Owner**：W82-INT 集成工作族（`nlos-system-control` / `nlos-capability` / `nlos-driver-llm-http` / `nlos-wasm-sandbox` / `nlos-schema` / Python & TypeScript SDK）

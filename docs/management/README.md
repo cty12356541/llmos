@@ -191,7 +191,7 @@ P0 风险阻止 Stage 退出；P1 必须有 owner、缓解措施和明确复查�
 
 [2026-12-13 主线复核](./stage-e-progress.md#2026-12-13-主线证据复核)发现的内部依赖已拆除，[四个交付根树外构建](../evidence/stage-e/e-eco-002-isolated-builds-20261213.md)通过。门禁 1 的真实旧程序执行仍待验证。A–D 退出和 W81 工程验收保留原范围。阶段 E 正式退出与长期 SABI 冻结均未签字。
 
-- [总交付计划](./nlos-goal-delivery-plan.md)沿用 v0.5。新增 24 个月时间窗为 `PROPOSED`。[跨计划超额](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)和依赖漏检的本机验收已通过。继续核验 W82-R5 候选和合并树。按[前 90 天的三次验收](./nlos-goal-delivery-plan.md#前-90-天的三次验收)检查安装、桌面任务和故障恢复。
+- [总交付计划](./nlos-goal-delivery-plan.md)沿用 v0.5。新增 24 个月时间窗为 `PROPOSED`。[跨计划超额](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)和依赖漏检的本机验收已通过。[W82-R5 候选复验](../evidence/stage-e/reviews/w82-r5-20261213.md)记录了本机八通道、七组性能数据和剩余合入条件。按[前 90 天的三次验收](./nlos-goal-delivery-plan.md#前-90-天的三次验收)检查安装、桌面任务和故障恢复。
 - [当前声明](./claims.yaml)、[证据索引](./evidence-index.yaml)和[风险](./risks.yaml)按各自台账读取。现场 H8 尚无证据，规划日期不提升能力等级。
 - 对照 [DEL-BASE 覆盖审计](./del-base-coverage-audit.md)和 [DEL-RES 资源画像](./del-res-resource-profile.md)定范围。宿主资源控制实施依赖 [ADR-0029](./adrs/0029-del-res-host-resource-controller-topology.md) 的独立裁定。
 
