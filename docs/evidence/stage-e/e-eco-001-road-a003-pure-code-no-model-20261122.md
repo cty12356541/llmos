@@ -88,3 +88,25 @@ cargo tree -p nlos-slice-k | grep -i -E "llm|http|reqwest|ureq|hyper|tonic|curl"
    本次实测仅在单机 `Darwin` arm64 运行；[road_a003_pure_code_e2e.rs](../../../crates/nlos-slice-k/tests/road_a003_pure_code_e2e.rs) 对非 Unix 宿主的差异分支（`NoopPlatformKillAdapter` 与 stop-flag 退出路径）已通过交叉可读代码结构约束，但尚未在 Linux 与 Windows 实机或三平台 CI 上实跑。
 3. **无模型环境强隔离边界**：
    本测试通过依赖图审查（零 LLM/HTTP 客户端 crate）与子进程 `.env_clear()`（零模型密钥、零代理变量）构造性保证纯代码工作负载不依赖模型与外连；测试内未在操作系统防火墙层额外挂接内核级网络策略拦截器（系统级的双层沙箱网络拒绝见 [E-SANDBOX-001](./e-sandbox-001-cross-platform-wasm-process-isolation.md)）。
+
+## 6. 2026-12-13　隔离测试的环境复验
+
+`DEL-DATA-ENV / 20261213-1` · 基线 `36977aabc` · macOS arm64 · Rust 1.99.0 · H4 范围不变
+
+[主线评审](./reviews/nlos-evaluation-20261213.md#本机回归)复现了 §3.2 的假失败。父测试注入 9 个变量，中间进程又继承了机器已有的 `NO_PROXY`。它报告 10 项，断言期望 9 项，测试退出 101。该失败发生在核对中间进程时。
+
+[现行测试](../../../crates/nlos-slice-k/tests/road_a003_pure_code_e2e.rs)先清空中间进程环境，为受查的 14 个名称逐一写入合成值，并校验每个名称和值。中间进程再清空环境启动工作进程。工作进程仍须通过原来的零泄漏断言。测试仅记录模拟变量名。
+
+| 条件 | 预期与实测 |
+|---|---|
+| 继承开发机环境、增加测试代理、空环境直接运行同一测试二进制 | 三轮各通过 2 项，退出 0。1 项忽略用例是由父进程拉起的工作进程入口 |
+| 中间进程缺 13 个标记 | 退出 101，未写入就绪标志 |
+| 直接让工作进程收到 `NO_PROXY` 标记 | 退出 101，未写入就绪标志 |
+
+```sh
+cargo test --locked --offline -p nlos-slice-k --test road_a003_pure_code_e2e
+NO_PROXY=localhost HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 \
+  cargo test --locked --offline -p nlos-slice-k --test road_a003_pure_code_e2e
+```
+
+只修改了测试夹具。上述结果不扩大 §5 的应用隔离或发行保证。

@@ -1374,6 +1374,6 @@
 - id: e-eco-001-road-a003-pure-code-no-model-20261122
   path: docs/evidence/stage-e/e-eco-001-road-a003-pure-code-no-model-20261122.md
   title: "E-ECO-001：ROAD-A-003 / NLOS-GEN-001 无模型纯代码应用端到端纵切面证据"
-  scope: "crates/nlos-slice-k/tests/road_a003_pure_code_e2e.rs 在单机 macOS arm64 完成零模型/零 HTTP 客户端纯代码应用端到端闭环（cargo tree 零 llm/http/reqwest/hyper/tonic 匹配，双跳 .env_clear() 子进程零模型密钥/代理变量泄漏，Ed25519 验签安装 2x Executable 零 AgentRole -> Fast 无模型写 Artifact Rev 1 -> 真实 SIGKILL 崩溃注入与取消 Attempt 后无损恢复提交 Rev 2 -> 活跃任务门控卸载拦截、SIGTERM 清理与 ArtifactStore 双版本 SHA-256 保留；road_a003_pure_code_e2e 2 passed / 1 ignored，nlos-slice-k 39 targets 129 passed / 18 ignored）；仅属仓内无头构造性闭环（H4），Linux/Windows 实机与外部独立第三方团队正式交付验收（DEL-ECO/DEL-DIST，H8=0）显式保留"
+  scope: "crates/nlos-slice-k/tests/road_a003_pure_code_e2e.rs 在单机 macOS arm64 完成零模型/零 HTTP 客户端纯代码应用端到端闭环（cargo tree 零 llm/http/reqwest/hyper/tonic 匹配，双跳 .env_clear() 子进程零模型密钥/代理变量泄漏，Ed25519 验签安装 2x Executable 零 AgentRole -> Fast 无模型写 Artifact Rev 1 -> 真实 SIGKILL 崩溃注入与取消 Attempt 后无损恢复提交 Rev 2 -> 活跃任务门控卸载拦截、SIGTERM 清理与 ArtifactStore 双版本 SHA-256 保留；road_a003_pure_code_e2e 2 passed / 1 ignored，nlos-slice-k 39 targets 129 passed / 18 ignored）；2026-12-13 §6 补验 14 项合成环境标记，继承、代理和空环境三轮各通过 2 项，两次故意破坏均被拒绝；仅属仓内无头构造性闭环（H4），Linux/Windows 实机与外部独立第三方团队正式交付验收（DEL-ECO/DEL-DIST，H8=0）显式保留"
   assurance: H4
   date: "2026-11-22"

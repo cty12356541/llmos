@@ -31,7 +31,6 @@
 //!    supervisor PID refusal on Unix teardown, and two-hop `.env_clear()`
 //!    isolation proof against an intentionally poisoned parent environment.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -92,6 +91,7 @@ const ID_DOMAIN: &[u8] = b"llmos/road-a003-pure-code/id/v1";
 const CHILD_WAIT_TIMEOUT: Duration = Duration::from_secs(20);
 const CHILD_HOLD_CAP: Duration = Duration::from_secs(30);
 
+const POISON_SENTINEL: &str = "road-a003-synthetic-environment-marker";
 const FORBIDDEN_MODEL_AND_PROXY_ENV_KEYS: &[&str] = &[
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
@@ -419,15 +419,16 @@ fn road_a003_pure_code_child_worker() {
     let pid = std::process::id();
 
     if mode == "relay-with-env-clear" {
-        let observed_keys: BTreeSet<String> = std::env::vars().map(|(k, _)| k).collect();
+        // Check each marker in this process before testing isolation of
+        // the next hop. Diagnostics report names only.
         let poisoned_present: Vec<&str> = FORBIDDEN_MODEL_AND_PROXY_ENV_KEYS
             .iter()
             .copied()
-            .filter(|k| observed_keys.contains(*k))
+            .filter(|key| std::env::var(key).as_deref() == Ok(POISON_SENTINEL))
             .collect();
-        assert!(
-            poisoned_present.len() >= 7,
-            "poisoned-parent control probe expected poisoned keys in own env, saw: {poisoned_present:?}"
+        assert_eq!(
+            poisoned_present, FORBIDDEN_MODEL_AND_PROXY_ENV_KEYS,
+            "the control process must observe every injected marker"
         );
 
         let grandchild_report = PathBuf::from(
@@ -1542,21 +1543,20 @@ async fn road_a003_pure_code_negative_tampered_package_and_env_guard() {
     let mut poisoned_parent = ChildGuard::new(
         Command::new(exe)
             .args(["--exact", WORKER_TEST_NAME, "--ignored", "--nocapture"])
+            // Host credentials and proxy configuration must never become
+            // part of the test fixture. Seed the entire audit list instead.
+            .env_clear()
+            .envs(
+                FORBIDDEN_MODEL_AND_PROXY_ENV_KEYS
+                    .iter()
+                    .map(|key| (key, POISON_SENTINEL)),
+            )
             .env(ENV_WORKER, "1")
             .env(ENV_MODE, "relay-with-env-clear")
             .env(ENV_REPORT, &relay_report)
             .env(ENV_READY, &relay_ready)
             .env(ENV_GRANDCHILD_REPORT, &grandchild_report)
             .env(ENV_GRANDCHILD_READY, &grandchild_ready)
-            .env("OPENAI_API_KEY", "sk-poisoned-openai-sentinel")
-            .env("ANTHROPIC_API_KEY", "sk-ant-poisoned-sentinel")
-            .env("GLM_API_KEY", "glm-poisoned-sentinel")
-            .env("ZHIPU_API_KEY", "zhipu-poisoned-sentinel")
-            .env("LLMOS_KEYPOOL_CONFIG", "/tmp/poisoned-keypool.json")
-            .env("LLMOS_LLM_BASE_URL", "http://127.0.0.1:9/v1")
-            .env("HTTP_PROXY", "http://127.0.0.1:9")
-            .env("HTTPS_PROXY", "http://127.0.0.1:9")
-            .env("ALL_PROXY", "socks5://127.0.0.1:9")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
@@ -1572,9 +1572,14 @@ async fn road_a003_pure_code_negative_tampered_package_and_env_guard() {
     assert!(grandchild_ready.is_file());
 
     let relay_text = fs::read_to_string(&relay_report).expect("read relay report");
+    let expected = format!(
+        "poisoned_keys_seen={}\npoisoned_keys={}\n",
+        FORBIDDEN_MODEL_AND_PROXY_ENV_KEYS.len(),
+        FORBIDDEN_MODEL_AND_PROXY_ENV_KEYS.join(",")
+    );
     assert!(
-        relay_text.contains("poisoned_keys_seen=9"),
-        "control direction must prove poisoned parent observed all 9 injected keys:\n{relay_text}"
+        relay_text.ends_with(&expected),
+        "incomplete control audit: {relay_text}"
     );
     assert_env_report_clean(&grandchild_report, "env-audit-only", None);
 }
