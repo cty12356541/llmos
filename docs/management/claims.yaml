@@ -1988,6 +1988,7 @@
     - desktop/src-tauri/tests/control_center_settings_cas_side.rs
     - desktop/src-tauri/tests/d_road_001_non_dev_multi_app_e2e.rs
     - crates/nlos-system-control/tests/command_reconciliation.rs
+    - crates/nlos-system-control/tests/nl_command_identity.rs
     - crates/nlos-system-control/tests/daemon_session_mux.rs
   evidence_refs:
     - docs/evidence/stage-d/d-ipc-002-command-ownership-20261213.md
@@ -2027,6 +2028,7 @@
   test_refs:
     - desktop/src-tauri/tests/ipc_enum_symmetry_side.rs
     - crates/nlos-system-control/tests/command_reconciliation.rs
+    - crates/nlos-system-control/tests/nl_command_identity.rs
     - crates/nlos-system-control/tests/daemon_session_mux.rs
   evidence_refs:
     - docs/evidence/stage-d/d-ipc-002-command-ownership-20261213.md

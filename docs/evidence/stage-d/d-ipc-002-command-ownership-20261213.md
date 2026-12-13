@@ -40,3 +40,20 @@ LLMOS_SYSTEM_CONTROL_CLI="$PWD/target/debug/system-control-cli" \
 ```
 
 以上为默认构建目录的 Unix 命令。控制服务、IPC 和四入口测试的 Clippy 警告检查通过。协议及黄金向量保持原样。判断新任务是否创建仍须看[桌面命令面板的实测范围](./d-omnibar-002-desktop-preview-20261213.md)。
+
+## 03　同一目标可以有多次独立操作
+
+`DEL-CTRL-NL` · 基线 `eba1bdcf9` · 2026-12-13
+
+旧解析入口在部分写请求中把目标号当作命令号。同一组先暂停再恢复，第二次会与第一条记录冲突。保留旧入口的兼容行为，增加[带独立编号的受控编译入口](../../../crates/nlos-system-control/src/nl.rs) `parse_nl_command_with_id`。宿主为每次新动作预分配 16 字节编号，并保留原号供查证。该参数不给调用者增加权限，读取请求的目标也不改变。
+
+- [同一份记录上的操作序列](../../../crates/nlos-system-control/tests/nl_command_identity.rs)在原入口下 2 项失败、1 项通过。新入口 3 项通过，版本依次为 2 → 3 → 4 → 4。更改动作却重用原号会冲突，正确的恢复命令使用新号，显式回放不再推进版本。中英文查询均可取回原结果。23 组写入句型逐字段比对。
+- [四入口](../../../desktop/src-tauri/tests/ipc_enum_symmetry_side.rs)把暂停、迁移的命令号与对象号分开，固定相同的理由和版本。自然语言、GUI 和结构化 API 在提交前对比类型化命令，CLI 子进程传入同一组参数。四路回执逐字节相同，迁移状态还必须为已完成，并带正确对象与原回执。仅比较四份相同的错误不算成功。
+- 定向控制套件 95 项通过，另有 1 个默认忽略的性能探针。无默认特性下独立测试 3 项通过，四入口文件 5 项通过。复跑上节桌面命令及下列两条命令。新入口未接入桌面自由文本任务创建。
+
+```sh
+cargo test --locked -p nlos-system-control --features daemon --lib \
+  --test nl_command_identity --test command_reconciliation \
+  --test control_command_cli --test triple_path_receipt_parity
+cargo test --locked -p nlos-system-control --no-default-features --test nl_command_identity
+```

@@ -113,6 +113,12 @@
 //!   | 卸载应用 <32位十六进制> 期望 <n> | 卸载 应用 <32位十六进制> 期望 <n>
 //! ```
 //!
+//! [`parse_nl_command_with_id`] lets the host supply a fresh identity for
+//! each distinct mutation on a target. The derivations below describe
+//! [`parse_nl_command`], retained for callers relying on its original bytes.
+//! With that entry point, different commands for the same target can reuse
+//! an ID and conflict in a shared reconciliation ledger.
+//!
 //! Derivation rules for the acknowledgement form: the `<32-hex>` argument is
 //! the escalated alert's plan id; the §25.3 `control_command_id` (the
 //! idempotency identity) is derived deterministically from that same plan
@@ -291,6 +297,141 @@ pub fn parse_nl_command(input: &str) -> Result<ControlCommand, ControlError> {
         return result;
     }
     Err(ControlError::InvalidCommand(GRAMMAR_HELP))
+}
+
+/// Compile the same bilingual grammar as [`parse_nl_command`] with a
+/// host-supplied identity for a mutation. The host must allocate a fresh
+/// ID for a new action and keep it for reconciliation or an authorized
+/// replay. Read identities and query targets remain unchanged.
+///
+/// # Errors
+///
+/// Returns the same [`ControlError::InvalidCommand`] as [`parse_nl_command`].
+/// The ID is a separate typed argument and adds no grammar or authority.
+#[expect(
+    clippy::too_many_lines,
+    reason = "An exhaustive match forces each new ControlCommand to declare its ID policy."
+)]
+pub fn parse_nl_command_with_id(input: &str, id: [u8; 16]) -> Result<ControlCommand, ControlError> {
+    use ControlCommand as C;
+
+    let mut command = parse_nl_command(input)?;
+    // Classify every variant so a new write cannot inherit a target-derived ID.
+    match &mut command {
+        C::AcknowledgeRecoveryAlert {
+            control_command_id, ..
+        }
+        | C::AcknowledgeSemanticRecoveryAlert {
+            control_command_id, ..
+        }
+        | C::ResumeSemanticRecovery {
+            control_command_id, ..
+        }
+        | C::AcknowledgeResourceRecoveryAlert {
+            control_command_id, ..
+        }
+        | C::ResumeResourceRecovery {
+            control_command_id, ..
+        }
+        | C::PauseOperation {
+            control_command_id, ..
+        }
+        | C::ResumeOperation {
+            control_command_id, ..
+        }
+        | C::CancelOperation {
+            control_command_id, ..
+        }
+        | C::KillOperation {
+            control_command_id, ..
+        }
+        | C::ThrottleOperation {
+            control_command_id, ..
+        }
+        | C::ReclaimOperation {
+            control_command_id, ..
+        }
+        | C::DisableApplication {
+            control_command_id, ..
+        }
+        | C::UninstallApplication {
+            control_command_id, ..
+        }
+        | C::ScopedOperation {
+            control_command_id, ..
+        }
+        | C::RequestProcessMigration {
+            control_command_id, ..
+        }
+        | C::PurgeTopic {
+            control_command_id, ..
+        }
+        | C::UpdateSettingsDomain {
+            control_command_id, ..
+        }
+        | C::SetContentTypeAssociation {
+            control_command_id, ..
+        }
+        | C::IssueChooserGrant {
+            control_command_id, ..
+        }
+        | C::MutateSearchCandidate {
+            control_command_id, ..
+        }
+        | C::UndoReceipt {
+            control_command_id, ..
+        }
+        | C::MutateTaskNodeTopology {
+            control_command_id, ..
+        }
+        | C::OverrideTaskAttemptCommit {
+            control_command_id, ..
+        }
+        | C::OverrideEffectUnknownOperation {
+            control_command_id, ..
+        } => *control_command_id = id,
+        C::InspectHealth
+        | C::InspectSemanticHealth
+        | C::InspectResourceHealth
+        | C::ExportMetrics
+        | C::ExportSemanticMetrics
+        | C::ExportResourceMetrics
+        | C::InspectTask { .. }
+        | C::InspectProcess { .. }
+        | C::InspectResource { .. }
+        | C::InspectApplication { .. }
+        | C::InspectSearch { .. }
+        | C::InspectNotification { .. }
+        | C::InspectTaskGroup { .. }
+        | C::InspectTaskNode { .. }
+        | C::InspectExecutionFiber { .. }
+        | C::InspectTopic { .. }
+        | C::InspectOperation { .. }
+        | C::ListTasks { .. }
+        | C::ListTaskGroups { .. }
+        | C::ListTaskNodes { .. }
+        | C::ListTaskAttempts { .. }
+        | C::ListExecutionFibers { .. }
+        | C::ListOperations { .. }
+        | C::ListInstalledApplications { .. }
+        | C::QuerySearchCandidates { .. }
+        | C::PollDesktopWatermarkEvents { .. }
+        | C::InspectSettingsDomain { .. }
+        | C::ListContentTypeAssociations { .. }
+        | C::ListKeychainReferences { .. }
+        | C::ListChooserGrants { .. }
+        | C::ListWorkspaces { .. }
+        | C::InspectWorkspace { .. }
+        | C::ListProcesses { .. }
+        | C::ListResourceReservations { .. }
+        | C::ListTopics { .. }
+        | C::ListNotifications { .. }
+        | C::ListCells { .. }
+        | C::InspectCellLeases { .. }
+        | C::PreviewControlBlastRadius { .. }
+        | C::QueryControlCommandStatus { .. } => {}
+    }
+    Ok(command)
 }
 
 fn is_read_verb(token: &str) -> bool {

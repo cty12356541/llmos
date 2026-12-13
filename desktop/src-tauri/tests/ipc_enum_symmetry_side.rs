@@ -66,7 +66,9 @@ use nlos_system_control::desktop_enum::{
     SearchCandidateRecord, SettingsDomainProjection, SettingsEntryRecord, TaskAttemptSummaryRecord,
     TaskGroupSummaryRecord, TaskSummaryRecord, TopicSummaryRecord, WorkspaceRecord,
 };
-use nlos_system_control::nl::parse_nl_command;
+use nlos_system_control::nl::{
+    NL_MIGRATE_REASON, NL_PAUSE_REASON, parse_nl_command, parse_nl_command_with_id,
+};
 use nlos_system_control::{RecoveryHealthSource, RecoverySystemControl, SystemControlAuthorizer};
 use nlos_task::SqliteTaskAuthority;
 use nlos_types::IdempotencyKey;
@@ -74,7 +76,7 @@ use nlos_types::IdempotencyKey;
 use llmos_desktop_lib::dto::{ConfigSourceDto, OutcomeDto};
 use llmos_desktop_lib::error::ErrorCode;
 use llmos_desktop_lib::ipc::{
-    AppState, ControlAction, SessionConfig, build_inspect_cell_leases,
+    AppState, ControlAction, SessionConfig, build_control_command, build_inspect_cell_leases,
     build_inspect_settings_domain, build_inspect_workspace, build_list_cells,
     build_list_chooser_grants, build_list_content_type_associations, build_list_execution_fibers,
     build_list_installed_applications, build_list_keychain_references, build_list_notifications,
@@ -957,6 +959,10 @@ impl SymmetryHarness {
 
     async fn dispatch_nl_shell(&self, nl_utterance: &str) -> String {
         let command = parse_nl_command(nl_utterance).expect("parse NL utterance");
+        self.dispatch_compiled_nl(command).await
+    }
+
+    async fn dispatch_compiled_nl(&self, command: ControlCommand) -> String {
         let receipt = dispatch_over_plain_endpoint_with_services(
             &self.plain_endpoint,
             &command,
@@ -2132,46 +2138,54 @@ async fn four_entry_receipt_hex_byte_parity_across_reads_and_scoped_mutations() 
     let h_cli = SymmetryHarness::spawn("fresh-cli");
     let h_api = SymmetryHarness::spawn("fresh-api");
 
-    let fresh_gui = submit_control_with_id_core(
-        &h_gui.app_state,
-        ControlAction::ScopedOperation {
-            scope: "task-group".to_owned(),
-            verb: "pause".to_owned(),
-            target_id_hex: group_hex.clone(),
-            expected_revision: 2,
-            throttle_percent: None,
-            reason: "natural-language pause operation".to_owned(),
-        },
-        group_id,
+    let pause_id = [0xA7; 16];
+    let pause_hex = hex(&pause_id);
+    let pause_action = ControlAction::ScopedOperation {
+        scope: "task-group".to_owned(),
+        verb: "pause".to_owned(),
+        target_id_hex: group_hex.clone(),
+        expected_revision: 2,
+        throttle_percent: None,
+        reason: NL_PAUSE_REASON.to_owned(),
+    };
+    let pause_nl = parse_nl_command_with_id(
+        &format!("pause scope task-group {group_hex} expecting 2"),
+        pause_id,
     )
-    .await
     .unwrap();
+    let pause_api = ControlCommand::ScopedOperation {
+        scope: nlos_schema::sabi::v1::ControlScope::TaskGroup,
+        action: nlos_system_control::control::ScopedControlAction::Pause,
+        control_command_id: pause_id,
+        target_id: group_id,
+        expected_generation_or_revision: 2,
+        reason: NL_PAUSE_REASON.to_owned(),
+    };
+    assert_eq!(pause_nl, pause_api);
+    assert_eq!(
+        build_control_command(pause_action.clone(), pause_id).unwrap(),
+        pause_api
+    );
+    let fresh_gui = submit_control_with_id_core(&h_gui.app_state, pause_action, pause_id)
+        .await
+        .unwrap();
     assert!(matches!(
         fresh_gui.outcome,
         OutcomeDto::OperationPaused { .. }
     ));
-    let fresh_nl = h_nl
-        .dispatch_nl_shell(&format!("pause scope task-group {group_hex} expecting 2"))
-        .await;
+    let fresh_nl = h_nl.dispatch_compiled_nl(pause_nl).await;
     let fresh_cli = h_cli
         .dispatch_cli_subprocess(&[
             "scoped-operation",
             "pause",
             "task-group",
-            &group_hex,
+            &pause_hex,
             &group_hex,
             "2",
-            "natural-language pause operation",
+            NL_PAUSE_REASON,
         ])
         .await;
-    let fresh_api = h_api.dispatch_structured_api(&ControlCommand::ScopedOperation {
-        scope: nlos_schema::sabi::v1::ControlScope::TaskGroup,
-        action: nlos_system_control::control::ScopedControlAction::Pause,
-        control_command_id: group_id,
-        target_id: group_id,
-        expected_generation_or_revision: 2,
-        reason: "natural-language pause operation".to_owned(),
-    });
+    let fresh_api = h_api.dispatch_structured_api(&pause_api);
     assert_eq!(fresh_gui.receipt_hex, fresh_nl);
     assert_eq!(fresh_gui.receipt_hex, fresh_cli);
     assert_eq!(fresh_gui.receipt_hex, fresh_api);
@@ -2182,44 +2196,52 @@ async fn four_entry_receipt_hex_byte_parity_across_reads_and_scoped_mutations() 
     let proc_id = [0x81; 16];
     let proc_hex = hex(&proc_id);
     let peer_hex = "cf".repeat(16);
-    let gui_mig = submit_control_with_id_core(
-        &h_gui.app_state,
-        ControlAction::RequestProcessMigration {
-            process_id_hex: proc_hex.clone(),
-            destination_cell_id_hex: peer_hex.clone(),
-            expected_revision: 2,
-            reason: "natural-language process migration".to_owned(),
-        },
-        proc_id,
+    let migration_id = [0xA8; 16];
+    let migration_hex = hex(&migration_id);
+    let migration_action = ControlAction::RequestProcessMigration {
+        process_id_hex: proc_hex.clone(),
+        destination_cell_id_hex: peer_hex.clone(),
+        expected_revision: 2,
+        reason: NL_MIGRATE_REASON.to_owned(),
+    };
+    let migration_nl = parse_nl_command_with_id(
+        &format!("migrate process {proc_hex} to cell {peer_hex} expecting 2"),
+        migration_id,
     )
-    .await
     .unwrap();
-    assert!(matches!(
-        gui_mig.outcome,
-        OutcomeDto::ProcessMigrationRequested { .. }
-    ));
-    let nl_mig = h_nl
-        .dispatch_nl_shell(&format!(
-            "migrate process {proc_hex} to cell {peer_hex} expecting 2"
-        ))
-        .await;
-    let cli_mig = h_cli
-        .dispatch_cli_subprocess(&[
-            "migrate-process",
-            &proc_hex,
-            &proc_hex,
-            &peer_hex,
-            "2",
-            "natural-language process migration",
-        ])
-        .await;
-    let api_mig = h_api.dispatch_structured_api(&ControlCommand::RequestProcessMigration {
-        control_command_id: proc_id,
+    let migration_api = ControlCommand::RequestProcessMigration {
+        control_command_id: migration_id,
         process_id: proc_id,
         destination_cell_id: [0xCF; 16],
         expected_generation_or_revision: 2,
-        reason: "natural-language process migration".to_owned(),
-    });
+        reason: NL_MIGRATE_REASON.to_owned(),
+    };
+    assert_eq!(migration_nl, migration_api);
+    assert_eq!(
+        build_control_command(migration_action.clone(), migration_id).unwrap(),
+        migration_api
+    );
+    let gui_mig = submit_control_with_id_core(&h_gui.app_state, migration_action, migration_id)
+        .await
+        .unwrap();
+    let OutcomeDto::ProcessMigrationRequested {
+        receipt_id_hex: migration_receipt,
+    } = &gui_mig.outcome
+    else {
+        panic!("expected migration receipt");
+    };
+    let nl_mig = h_nl.dispatch_compiled_nl(migration_nl).await;
+    let cli_mig = h_cli
+        .dispatch_cli_subprocess(&[
+            "migrate-process",
+            &migration_hex,
+            &proc_hex,
+            &peer_hex,
+            "2",
+            NL_MIGRATE_REASON,
+        ])
+        .await;
+    let api_mig = h_api.dispatch_structured_api(&migration_api);
     assert_eq!(gui_mig.receipt_hex, nl_mig);
     assert_eq!(gui_mig.receipt_hex, cli_mig);
     assert_eq!(gui_mig.receipt_hex, api_mig);
@@ -2244,19 +2266,27 @@ async fn four_entry_receipt_hex_byte_parity_across_reads_and_scoped_mutations() 
     // 6. QueryControlCommandStatus 4-entry byte parity on the completed migration command
     let gui_status = dispatch_app_state(
         &h_gui.app_state,
-        build_query_control_command_status(&proc_hex).unwrap(),
+        build_query_control_command_status(&migration_hex).unwrap(),
     )
     .await
-    .unwrap()
-    .receipt_hex;
+    .unwrap();
+    assert!(matches!(
+        &gui_status.outcome,
+        OutcomeDto::CommandStatusQueried {
+            control_command_id_hex, state, receipt_id_hex: Some(rid), target_id_hex, failure_code: None, ..
+        } if control_command_id_hex == &migration_hex
+            && state == "CONTROL_COMMAND_LIFECYCLE_STATE_COMPLETED"
+            && rid == migration_receipt && target_id_hex == &proc_hex
+    ));
+    let gui_status = gui_status.receipt_hex;
     let nl_status = h_nl
-        .dispatch_nl_shell(&format!("query command status {proc_hex}"))
+        .dispatch_nl_shell(&format!("query command status {migration_hex}"))
         .await;
     let cli_status = h_cli
-        .dispatch_cli_subprocess(&["query-command-status", &proc_hex])
+        .dispatch_cli_subprocess(&["query-command-status", &migration_hex])
         .await;
     let api_status = h_api.dispatch_structured_api(&ControlCommand::QueryControlCommandStatus {
-        target_command_id: proc_id,
+        target_command_id: migration_id,
     });
     assert_eq!(gui_status, nl_status);
     assert_eq!(gui_status, cli_status);
@@ -2265,7 +2295,7 @@ async fn four_entry_receipt_hex_byte_parity_across_reads_and_scoped_mutations() 
     // The same store must keep local queries separate from authenticated
     // command owners, even though independent runs have identical outputs.
     let query = ControlCommand::QueryControlCommandStatus {
-        target_command_id: proc_id,
+        target_command_id: migration_id,
     };
     let denied = h_gui.structured_receipt(&query).outcome.unwrap_err();
     assert_eq!(denied.code(), nlos_schema::sabi::v1::SabiErrorCode::Rights);
@@ -2276,7 +2306,7 @@ async fn four_entry_receipt_hex_byte_parity_across_reads_and_scoped_mutations() 
     ));
     let again = dispatch_app_state(
         &h_gui.app_state,
-        build_query_control_command_status(&proc_hex).unwrap(),
+        build_query_control_command_status(&migration_hex).unwrap(),
     )
     .await
     .unwrap();
