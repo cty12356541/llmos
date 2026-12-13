@@ -204,7 +204,7 @@ flowchart TD
 **本轮已于 2026-12-13 开工。** `T0` 按上海日期计算。2026-12-27 复核两周交件，2027-01-12、02-11 和 03-13 分别复盘第 30、60 和 90 天。每次以真实结果决定下一批投入。
 
 - [x] `DEL-ECO-DEPS` 与 `DEL-ECO-ISOLATED` 已在 macOS 验证两套拒绝门、四个交付根的独立构建和原升级矩阵。见[交件及限制](../evidence/stage-e/e-eco-002-isolated-builds-20261213.md)。
-- [x] `DEL-CAP-WINDOW` [三轮复验](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)通过。实际批准与占用均为 1、1、2。保留全量诊断，先量整轮开销再决定是否切换。
+- [x] `DEL-CAP-WINDOW` [三轮复验](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)通过。实际批准与占用均为 1、1、2。[万节点整轮对照](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)通过后，常驻驱动已用有界选择，保留全量诊断。
 - [x] `DEL-SDK-API` 首个[树外客户端](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md)已在 macOS 用 Python 3.12、3.13 完成真实通道调用、同键重放与重连。Python 保持内部候选，待验证其他服务和发行安装。
 - [x] `DEL-UX-TRACE` [复现了两处派发缺口](../evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md)。命令面板明确未提交，已验证工作站会话、草稿与目录隔离。创建新任务仍待接线。
 
@@ -312,6 +312,7 @@ flowchart TD
 
 **性能与可靠性负责人**先处理窗口正确性和驱动测量。完整容量结论依赖 DEL-BASE 与 DEL-RES 的可测范围。真机、WAN、断电依赖 DEL-EXT。读取 U-1/U-4/U-5/U-11、ScaleProfile 与 H6，写集限调度缺口、探针、故障注入、最小修复和证据。
 - [x] `2026-11-22` `W82-R4-IND` 在单机 macOS `--release` 完成两项规模瓶颈加固（[B-RUNTIME-U11](../evidence/stage-b/b-runtime-u11-o1-purge-and-wake-storm-20261122.md) `H4`：`nlos-runtime-tokio` 终态 wait 清理 `O(n²)->O(k)`、`deliver` `O(1)`、`100K` 同时唤醒风暴 + 全量清理 `wake_settle=85.971ms` / `4` host threads、`batch_cancel` `100K/10K=0.58x`；[C-SCHED-002](../evidence/stage-c/c-sched-002-indexed-select-scale-20261122.md) `H4`：`nlos-plan` `SCHEMA_VERSION=9` 下新增 `plan_nodes_state_order` 覆盖索引与 `select_bounded` 6 路游标零 Temp B-Tree 归并，`100K` 并发提速 `216.32x–749.87x` / 单线程 `517.85x–744.63x` 且与 `select()` 100% 等价）。
+- [x] 2026-12-13 · `DEL-CAP-BOUNDED` 接入[有界选择与存储错误退避](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)。在同库 10K、窗口 1 下两种顺序各 900 条请求记录一致，14 项本机相对预算通过。
 - [ ] 先复验三平台 CI、Linux/macOS 8-Cell、`100K@50%` 完整细胞回收再入场、`nlos-system-control` `apply_plan_revision_ungated`/`UnlinkedReclaimResidency` 及 `2026-11-16` Regime B/C 根因；硬件允许后跑 1M，不将云 runner 或单机 macOS 推断为裸金属/WAN。
 - [ ] 复用 workflow 的 `cargo test --release --no-fail-fast -p nlos-plan --test tasknode_scale_probe -- --include-ignored --nocapture` 及 task/runtime 探针；针对 stale epoch、双主、fanout storm、provider stall、迁移重启和真实 durability barrier 增补场景。
 - [ ] 输出每节点 metadata、RSS/磁盘、p50/p95/p99、CPU/I/O、恢复扫描/控制可用性与损失界；保留原 `select()` 全量诊断接口与 `select_bounded` 分域对照，必要优化以 before/after 证据验收。物理断电、M4/M6/M8 校准、STONITH 各自独立取证，不用 Layer 2 代替。

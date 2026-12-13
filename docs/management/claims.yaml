@@ -1474,14 +1474,18 @@
     - crates/nlos-runtime/src/scheduler_domain.rs
     - crates/nlos-runtime-tokio/src/distributed_scheduler.rs
   test_refs:
+    - crates/nlos-system-control/src/materialization_driver/scale_probe.rs
+    - crates/nlos-plan/tests/scheduler_scale_probe.rs
     - crates/nlos-runtime-tokio/tests/c_sched_three_tier_domain.rs
     - crates/nlos-runtime-tokio/tests/c_bench_road_c002_scale_and_faults.rs
   evidence_refs:
+    - docs/evidence/stage-b/b-plan-003-cross-plan-window-20261213.md
     - docs/evidence/stage-c/c-sched-001-three-tier-scheduler-domain.md
     - docs/evidence/stage-c/c-bench-001-road-c002-distributed-benchmark.md
     - docs/evidence/stage-c/c-sched-002-indexed-select-scale-20261122.md
   assurance: H6
   limitations:
+    - "[2026-12-13] B-PLAN-003 的本机 10K 窗口 1 整轮和损坏记录回归为 H4。常驻驱动已切有界选择，未访问节点的完整诊断需全量选择。无跨机推论。"
     - "Global->Cell->Worker 三层无全局锁热路径、DRR 公平队列与饥饿老化、禁止窃取活跃 EffectPermit/Reservation/DeviceLease 的原子窃取、Context 亲和路由及反向背压跨 Cell 卸载已在 8-Cell 100K_LOGICAL 压测下验证；跨物理主机远程调度 RPC 保留于 RISK-B-11"
     - "[后续承接 2026-11-22 W82-R4-IND] c-sched-002-indexed-select-scale-20261122.md（H4）在 nlos-plan 物化调度端新增 plan_nodes_state_order 覆盖索引与 MaterializationScheduler::select_bounded 6 路游标零 Temp B-Tree 有序归并（单机 macOS --release 100K 节点单线程 p50=163-481us，提速 517.85x-744.63x，与 select() 100% 等价）；原 select() 全量 skips 诊断语义、Linux/Windows 8-Cell 分片基准、1M_LOGICAL 与跨机远程调度 RPC 仍保留（H8=0）"
   source: "stage-c-progress.md §C.3.1 C-SCHED 行（base 9e5e0edc）：PARTIAL_PASS"

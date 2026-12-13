@@ -718,6 +718,107 @@ fn differential_equivalence_across_complex_plan_topologies() {
     assert_eq!(authority.inspect_materialization_seats().unwrap(), 11);
 }
 
+/// Fixed seed for reproducible declaration order, dependency edges and
+/// changing cross-plan occupancy. Open tail rounds in reverse ready order.
+#[test]
+fn differential_seeded_windows_with_releases_and_pending_tails() {
+    let root = Root::new("diff-window");
+    let db = SqlitePlanAuthority::open(root.0.join("plan.sqlite3")).unwrap();
+    let mut seed = 0x20_26_12_13_u64;
+    let mut random = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for plan in 0..3 {
+        let mut order: Vec<_> = (1..=32).map(|index| (random(), index)).collect();
+        order.sort_unstable();
+        let nodes = order
+            .into_iter()
+            .map(|(_, index)| {
+                let dep = (index > 1 && random() % 4 == 0).then_some(index - 1);
+                indexed_node_with_dep(index, dep)
+            })
+            .collect();
+        let plan_id = db
+            .apply_plan_revision_ungated(ApplyPlanRevisionRequest {
+                plan_id: None,
+                nodes,
+                idempotency_key: idempotency_key_u64(301, plan),
+                applied_at_ms: 1_000,
+            })
+            .unwrap()
+            .receipt()
+            .plan_id;
+        let ready = MaterializationScheduler::new(32)
+            .select(&db, plan_id)
+            .unwrap();
+        for (i, entry) in ready.selections.iter().rev().step_by(6).enumerate() {
+            db.request_materialization(MaterializationRequest {
+                plan_id,
+                node_id: entry.node_id,
+                idempotency_key: idempotency_key_u64(302 + plan, i as u64),
+                requested_at_ms: 2_000,
+            })
+            .unwrap();
+        }
+    }
+    let ids = db.list_plan_ids().unwrap();
+    for (turn, &plan_id) in (0_u64..18).zip(ids.iter().cycle()) {
+        let at = 3_000 + 2 * turn;
+        if let Some(row) = db
+            .list_plan_nodes(plan_id)
+            .unwrap()
+            .into_iter()
+            .find(|node| node.state == PlanNodeState::Materializing)
+        {
+            db.record_node_transition(NodeTransitionRequest {
+                plan_id,
+                node_id: row.node_id,
+                from_state: row.state,
+                to_state: PlanNodeState::Cancelled,
+                expected_declared_revision: row.declared_revision,
+                idempotency_key: idempotency_key_u64(305, turn),
+                transitioned_at_ms: at,
+            })
+            .unwrap();
+        }
+        let held = db.inspect_materialization_seats().unwrap();
+        for window in [
+            0,
+            1,
+            held.saturating_sub(1),
+            held,
+            held + 1,
+            held + 3,
+            random() % 32,
+        ] {
+            let scheduler = MaterializationScheduler::new(window);
+            for occupancy in [held.saturating_sub(2), held, held + 2] {
+                let full = scheduler
+                    .select_with_occupancy(&db, plan_id, occupancy)
+                    .unwrap();
+                let bounded = scheduler
+                    .select_bounded_with_occupancy(&db, plan_id, occupancy)
+                    .unwrap();
+                assert_eq!(bounded.seats_in_use, full.seats_in_use);
+                assert_eq!(
+                    bounded.selections, full.selections,
+                    "turn={turn} window={window} occupancy={occupancy}"
+                );
+                assert!(bounded.skips.iter().all(|skip| full.skips.contains(skip)));
+            }
+        }
+        let mut scheduler = MaterializationScheduler::new(held + random() % 4);
+        let report = scheduler
+            .select_bounded_with_occupancy(&db, plan_id, held)
+            .unwrap();
+        scheduler.drive(&db, &report, &AdmitAll, at + 1).unwrap();
+        assert!(db.inspect_materialization_seats().unwrap() <= scheduler.window());
+    }
+}
+
 /// Differential equivalence on a plan with zero ready nodes (100 completed +
 /// 50 blocked dependents + 0 pending) and a zero-ready fast exit.
 #[test]

@@ -64,8 +64,8 @@
 //!
 //! The daemon closes cancelled pending rounds before budgeting a cycle.
 //! Selections are advisory: a fresh request checks store-wide occupancy
-//! again while acquiring its seat. Storage failures abort the pass
-//! (`PlanStoreError::Sqlite`); typed gate refusals are per-node
+//! again while acquiring its seat. Storage failures, including corrupt
+//! durable rows, abort the pass. Typed gate refusals are per-node
 //! [`SchedulerDecision::DriveRefused`] entries.
 
 use std::collections::HashMap;
@@ -268,9 +268,9 @@ pub const BOUNDED_AWAITING_CURSOR_SQL: &str =
      WHERE plan_id = ?1 AND node_state = ?2
      ORDER BY first_declared_at_ms, task_node_id";
 
-const BOUNDED_PENDING_REQUESTS_SQL: &str = "SELECT task_node_id, idempotency_key
-     FROM plan_materialization_requests
-     WHERE plan_id = ?1 AND status = 1";
+const NODE_COLUMNS: &str = "plan_id, task_node_id, node_key, node_kind, declared_revision,
+    node_digest, node_state, transition_count, residency_tier, residency_transition_count,
+    first_declared_at_ms, updated_at_ms";
 
 const BOUNDED_PENDING_NODE_STATE_SQL: &str =
     "SELECT node_state, first_declared_at_ms, declared_revision
@@ -303,6 +303,56 @@ fn state_can_await_materialization(state: PlanNodeState) -> bool {
             | PlanNodeState::WaitingResource
             | PlanNodeState::Rehydrating
     )
+}
+
+fn pending_rounds(
+    connection: &Connection,
+    plan_id: TaskPlanId,
+) -> Result<HashMap<TaskNodeId, SelectionKind>, PlanStoreError> {
+    let mut rounds = HashMap::new();
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT {REQUEST_COLUMNS} FROM plan_materialization_requests
+         WHERE plan_id = ?1 AND status = 1"
+    ))?;
+    let rows = statement.query_map(params![plan_id.as_bytes().as_slice()], raw_request_row)?;
+    for row in rows {
+        let record = decode_request_row(row?)?;
+        rounds.insert(
+            record.node_id,
+            SelectionKind::AdoptPendingGateRound {
+                request_key: record.idempotency_key,
+            },
+        );
+    }
+    Ok(rounds)
+}
+
+// Keep the indexed candidate cursors narrow. Only occupied seats and
+// selected nodes need their complete rows decoded before driving a pass.
+fn validate_window_nodes(
+    connection: &Connection,
+    plan_id: TaskPlanId,
+    nodes: impl Iterator<Item = TaskNodeId>,
+) -> Result<(), PlanStoreError> {
+    let plan = plan_id.as_bytes().as_slice();
+    let mut band = connection.prepare_cached(&format!(
+        "SELECT {NODE_COLUMNS} FROM plan_nodes
+         WHERE plan_id = ?1 AND node_state IN (6, 7, 8, 10)"
+    ))?;
+    for row in band.query_map(params![plan], raw_node_row)? {
+        decode_node_row(row?)?;
+    }
+    let mut point = connection.prepare_cached(&format!(
+        "SELECT {NODE_COLUMNS} FROM plan_nodes WHERE plan_id = ?1 AND task_node_id = ?2"
+    ))?;
+    for node_id in nodes {
+        let row = point
+            .query_row(params![plan, node_id.as_bytes().as_slice()], raw_node_row)
+            .optional()?
+            .ok_or(PlanStoreError::CorruptRecord("window node missing"))?;
+        decode_node_row(row)?;
+    }
+    Ok(())
 }
 
 /// Build the set of rounds that need no *additional* seat. Rehydration
@@ -440,14 +490,10 @@ impl MaterializationScheduler {
             return Err(PlanStoreError::PlanNotFound(plan_id));
         }
 
-        let mut statement = connection.prepare(
-            "SELECT plan_id, task_node_id, node_key, node_kind, declared_revision,
-                    node_digest, node_state, transition_count,
-                    residency_tier, residency_transition_count,
-                    first_declared_at_ms, updated_at_ms
-             FROM plan_nodes WHERE plan_id = ?1
-             ORDER BY first_declared_at_ms, task_node_id",
-        )?;
+        let mut statement = connection.prepare(&format!(
+            "SELECT {NODE_COLUMNS} FROM plan_nodes WHERE plan_id = ?1
+             ORDER BY first_declared_at_ms, task_node_id"
+        ))?;
         let nodes = statement
             .query_map(params![plan_id.as_bytes().as_slice()], raw_node_row)?
             .collect::<Result<Vec<_>, _>>()
@@ -456,25 +502,7 @@ impl MaterializationScheduler {
             .map(decode_node_row)
             .collect::<Result<Vec<_>, _>>()?;
 
-        let mut reserved: HashMap<TaskNodeId, SelectionKind> = HashMap::new();
-        {
-            let mut statement = connection.prepare(&format!(
-                "SELECT {REQUEST_COLUMNS}
-                 FROM plan_materialization_requests
-                 WHERE plan_id = ?1 AND status = 1"
-            ))?;
-            let rows =
-                statement.query_map(params![plan_id.as_bytes().as_slice()], raw_request_row)?;
-            for row in rows {
-                let record = decode_request_row(row?)?;
-                reserved.insert(
-                    record.node_id,
-                    SelectionKind::AdoptPendingGateRound {
-                        request_key: record.idempotency_key,
-                    },
-                );
-            }
-        }
+        let mut reserved = pending_rounds(&connection, plan_id)?;
 
         let seats_in_use = reserved_rounds(
             &connection,
@@ -552,7 +580,10 @@ impl MaterializationScheduler {
     /// bounded scan and pending-round resolution; callers requiring a
     /// full-plan skip diagnostic inventory should use [`Self::select`].
     ///
-    /// Under any plan topology, `selections` (including ready-FIFO order
+    /// Complete rows are decoded for occupied seats and selections, including
+    /// pending requests. This does not check the unvisited tail for corruption.
+    ///
+    /// Under any valid plan topology, `selections` (including ready-FIFO order
     /// and `AdoptPendingGateRound` entries) and `seats_in_use` match
     /// [`Self::select`] identically.
     ///
@@ -584,26 +615,7 @@ impl MaterializationScheduler {
         if load_plan_head(&connection, plan_id)?.is_none() {
             return Err(PlanStoreError::PlanNotFound(plan_id));
         }
-        let plan_bytes = plan_id.as_bytes().as_slice();
-
-        let mut remaining_reserved: HashMap<TaskNodeId, SelectionKind> = HashMap::new();
-        {
-            let mut statement = connection.prepare_cached(BOUNDED_PENDING_REQUESTS_SQL)?;
-            let mut rows = statement.query(params![plan_bytes])?;
-            while let Some(row) = rows.next()? {
-                let node_id =
-                    TaskNodeId::from_bytes(fixed16_col(row, 0, "materialization node id")?);
-                let request_key = IdempotencyKey::from_bytes(fixed16_col(
-                    row,
-                    1,
-                    "materialization idempotency key",
-                )?);
-                remaining_reserved.insert(
-                    node_id,
-                    SelectionKind::AdoptPendingGateRound { request_key },
-                );
-            }
-        }
+        let mut remaining_reserved = pending_rounds(&connection, plan_id)?;
 
         let seats_in_use = reserved_rounds(
             &connection,
@@ -628,6 +640,16 @@ impl MaterializationScheduler {
             )?;
         }
 
+        // The remaining reservations include pending nodes skipped by
+        // the cursor, even at a full or stopped window.
+        validate_window_nodes(
+            &connection,
+            plan_id,
+            selections
+                .iter()
+                .map(|entry| entry.node_id)
+                .chain(remaining_reserved.keys().copied()),
+        )?;
         if !remaining_reserved.is_empty() {
             resolve_remaining_reserved(
                 &connection,
@@ -654,8 +676,8 @@ impl MaterializationScheduler {
     ///
     /// # Errors
     ///
-    /// Storage failures abort the pass
-    /// ([`PlanStoreError::Sqlite`]); every typed gate refusal is a
+    /// Storage failures, including [corrupt records](PlanStoreError::CorruptRecord),
+    /// abort the pass. Every typed gate refusal is a
     /// per-node [`SchedulerDecision::DriveRefused`] entry instead.
     pub fn drive<C: AdmissionConsult>(
         &mut self,
@@ -761,8 +783,10 @@ impl MaterializationScheduler {
                             summary.skipped += 1;
                             continue;
                         }
-                        Err(PlanStoreError::Sqlite(error)) => {
-                            return Err(PlanStoreError::Sqlite(error));
+                        Err(
+                            error @ (PlanStoreError::Sqlite(_) | PlanStoreError::CorruptRecord(_)),
+                        ) => {
+                            return Err(error);
                         }
                         Err(error) => {
                             self.record(
@@ -842,8 +866,8 @@ impl MaterializationScheduler {
     ///
     /// # Errors
     ///
-    /// Storage failures abort the pass
-    /// ([`PlanStoreError::Sqlite`]); typed gate refusals are recorded
+    /// Storage failures, including corrupt records, abort the pass.
+    /// Typed gate refusals are recorded
     /// per node instead.
     fn consult_and_resolve<C: AdmissionConsult>(
         &mut self,
@@ -923,7 +947,9 @@ impl MaterializationScheduler {
                 }
                 summary.rejected += 1;
             }
-            Err(PlanStoreError::Sqlite(error)) => return Err(PlanStoreError::Sqlite(error)),
+            Err(error @ (PlanStoreError::Sqlite(_) | PlanStoreError::CorruptRecord(_))) => {
+                return Err(error);
+            }
             Err(error) => self.record(marker, SchedulerDecision::DriveRefused { node_id, error }),
         }
         Ok(())

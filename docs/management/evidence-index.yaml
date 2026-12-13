@@ -799,7 +799,7 @@
 - id: b-plan-003-cross-plan-window-20261213
   path: docs/evidence/stage-b/b-plan-003-cross-plan-window-20261213.md
   title: "B-PLAN-003 跨计划物化窗口、恢复和轮转"
-  scope: "单机同库同策略下实际批准与占用 1、1、2。并发抢席、取消时钟、在途恢复、过期报告与七个小计划轮转。原始无窗口接口及跨库不在约束内。"
+  scope: "单机同库同策略下实际批准与占用 1、1、2。并发抢席、取消时钟、在途恢复、过期报告与七个小计划轮转。10K 有界驱动正反序 14 项预算与受损记录退避通过。原始无窗口接口及跨库不在约束内。"
   assurance: H4
   date: "2026-12-13"
 - id: b-plan-002-manifest-template

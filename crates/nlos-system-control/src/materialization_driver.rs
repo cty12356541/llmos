@@ -3,7 +3,7 @@
 //! had zero production references, so the plan→materialization→task
 //! admission chain never turned under a real assembly).
 //!
-//! [`MaterializationDriver`] is the daemon's materialization worker
+//! [`crate::materialization_driver::MaterializationDriver`] is the daemon's materialization worker
 //! thread, lifecycle-shaped exactly like
 //! [`nlos_commit_coordinator::TaskAuthorityCommitRecoveryWorker`]: a
 //! named dedicated thread, idempotent start/stop with join, a read-only
@@ -11,14 +11,17 @@
 //! state after a configurable run of consecutive failed cycles — never a
 //! panic.
 //!
-//! Each cycle drives one scheduler pass over **every** durable plan
-//! (enumerated through [`nlos_plan::SqlitePlanAuthority::list_plan_ids`]):
-//! the Global tier selects ready nodes within the window
-//! ([`MaterializationScheduler::select`]), the Worker tier drives each
-//! selection through the W31-A gate — request → admission consult →
-//! resolve ([`MaterializationScheduler::drive`]). A store-wide occupancy
-//! snapshot precedes any selection. Each new gate round checks the bound
-//! again while reserving its seat. Ready plans take turns across cycles.
+//! Each cycle enumerates **every** durable plan and takes a store-wide
+//! occupancy snapshot. The [bounded selector](nlos_plan::MaterializationScheduler::select_bounded_with_occupancy)
+//! uses the indexed ready queues and revisits outstanding reservations
+//! even when the window is full. The [worker](nlos_plan::MaterializationScheduler::drive_with_new_round_count)
+//! rechecks the bound when reserving a seat, consults Task admission and
+//! resolves the gate. A fresh request advances the plan rotation.
+//!
+//! The bounded scan records skips only for nodes it visits. Driver health
+//! counts passes and gate activity independently of that diagnostic list.
+//! Use the [full selector](nlos_plan::MaterializationScheduler::select_with_occupancy)
+//! for the per-node skip inventory under the same store-wide snapshot.
 //!
 //! **Consult boundary**: the Task-side consumption path
 //! (`SqliteTaskAuthority::answer_plan_materialization`) is mapped 1:1
@@ -39,10 +42,10 @@
 //!
 //! **Wall timing (F10/W61-A)**: every `at_ms` the scheduler stamps into
 //! durable gate-round markers (`requested_at_ms`, `resolved_at_ms`) is
-//! issued by the caller's [`AuthorityClock`] wall domain, never the bare
-//! system clock — a read-only [`AuthorityClock::inspect_wall`] high-water
+//! issued by the caller's [`nlos_clock::AuthorityClock`] wall domain, never the bare
+//! system clock — a read-only [`nlos_clock::AuthorityClock::inspect_wall`] high-water
 //! for passes that stamp nothing durable, and a fresh domain-separated
-//! [`AuthorityClock::wall_now`] issuance for productive passes (the dense
+//! [`nlos_clock::AuthorityClock::wall_now`] issuance for productive passes (the dense
 //! durable semantics those markers record), so a system-clock rollback or
 //! driver restart cannot stamp a marker earlier than any previously issued
 //! reading.
@@ -74,9 +77,9 @@ use sha2::{Digest, Sha256};
 /// Lifecycle tuning for the daemon's materialization driver.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MaterializationDriverConfig {
-    /// The scheduler's materialization window: the global bound on
-    /// concurrent gate rounds plus window-band nodes. The controller
-    /// growth lever (`set_window`) is not exercised by the driver.
+    /// Global window for distinct nodes with a pending gate round or
+    /// a window-band state. Rehydration retains the node's existing seat.
+    /// The driver never exercises the controller growth lever (`set_window`).
     pub window: u64,
     /// Delay after a completely successful cycle, including an empty one.
     pub poll_interval: Duration,
@@ -121,13 +124,15 @@ pub struct MaterializationDriverHealth {
     pub plans_driven: u64,
     /// Cumulative scheduler passes (one per plan per cycle).
     pub passes: u64,
+    /// Requests sent for consultation, including live adoptions.
     pub total_selected: u64,
+    /// Newly approved rounds, excluding replays.
     pub total_approved: u64,
+    /// Newly rejected rounds, excluding plan cancellations and replays.
     pub total_rejected: u64,
     /// The scheduler's window after the last completed pass.
     pub window: u64,
-    /// Window seats held after the last cycle (pending gate rounds plus
-    /// window-band nodes, summed over the plan set).
+    /// Distinct occupied nodes across all plans after the last cycle.
     pub seats_in_use: u64,
     pub consecutive_failed_cycles: usize,
     pub retry_delay: Option<Duration>,
@@ -308,8 +313,14 @@ fn run_driver(
     let mut wall = DriverWallClock::new(clock);
     let mut last_served = None;
     loop {
-        let next_delay = match run_cycle(plans, tasks, &mut scheduler, &mut wall, &mut last_served)
-        {
+        let next_delay = match run_cycle(
+            plans,
+            tasks,
+            &mut scheduler,
+            &mut wall,
+            &mut last_served,
+            MaterializationScheduler::select_bounded_with_occupancy,
+        ) {
             Ok(outcome) => {
                 let mut current = lock(health);
                 current.state = MaterializationDriverState::Running;
@@ -388,6 +399,18 @@ impl Error for CycleError {
     }
 }
 
+#[cfg(test)]
+mod scale_probe;
+
+// The full-scan control in the release probe shares this exact cycle,
+// including occupancy checks, clock issuance, admission and error handling.
+type Selector = fn(
+    &MaterializationScheduler,
+    &SqlitePlanAuthority,
+    TaskPlanId,
+    u64,
+) -> Result<nlos_plan::SelectionReport, PlanStoreError>;
+
 /// One cycle: enumerate the plan set and drive one scheduler pass per
 /// plan. The scheduler (and therefore the window) is shared across the
 /// whole store — the designed global tier.
@@ -403,6 +426,7 @@ fn run_cycle(
     scheduler: &mut MaterializationScheduler,
     wall: &mut DriverWallClock<'_>,
     last_served: &mut Option<TaskPlanId>,
+    select: Selector,
 ) -> Result<CycleOutcome, CycleError> {
     let mut plan_ids = plans.list_plan_ids().map_err(CycleError::Plan)?;
     // Start after the last plan that took a fresh turn. An idle poll or
@@ -435,9 +459,7 @@ fn run_cycle(
         seats_in_use: 0,
     };
     for plan_id in plan_ids {
-        let report = scheduler
-            .select_with_occupancy(plans, plan_id, occupied)
-            .map_err(CycleError::Plan)?;
+        let report = select(scheduler, plans, plan_id, occupied).map_err(CycleError::Plan)?;
         // Lazy durable issuance: only a pass that drives selections can
         // stamp durable gate-round markers, so only that pass advances the
         // clock's wall domain (an idle daemon issues no wall receipts at

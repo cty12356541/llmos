@@ -142,7 +142,7 @@
     - docs/evidence/stage-c/reviews/w67-stage-c-exit-gates.md
     - docs/evidence/stage-b/b-runtime-u11-o1-purge-and-wake-storm-20261122.md
     - docs/evidence/stage-c/c-sched-002-indexed-select-scale-20261122.md
-  review_point: "2026-12-13 同库窗口回归、取消与轮转通过。仍要检验异库、非调度器写入与负载下的尾延迟。W67 核入 Windows --release 8-Cell 100K_LOGICAL，W76 核入三平台 CI --release 五探针，2026-11-16 核入 c-bench-readiness-20261116 Windows Regime B 屏障修正与 Ubuntu Regime C 0.59x/0.51x/0.41x 反例，2026-11-22 核入 macOS C-SCHED-002 select_bounded 索引归并与 B-RUNTIME-U11 O(k) purge/100K 唤醒风暴实证；收集失败台对比 CPU/I/O 遥测、三平台 CI 复验、Linux/macOS 8-Cell 分片、1M_LOGICAL 裸金属或发布跨平台生产量级声明前必复审。DEL-CAP 优先复验多个计划共享窗口的上限，并测量驱动完整周期延迟。"
+  review_point: "2026-12-13 同库窗口、取消、轮转和 10K 下有界整轮 p95/p99 通过。仍要检验异库、非调度器写入、其他负载与更大规模的尾延迟。W67 核入 Windows --release 8-Cell 100K_LOGICAL，W76 核入三平台 CI --release 五探针，2026-11-16 核入 c-bench-readiness-20261116 Windows Regime B 屏障修正与 Ubuntu Regime C 0.59x/0.51x/0.41x 反例，2026-11-22 核入 macOS C-SCHED-002 select_bounded 索引归并与 B-RUNTIME-U11 O(k) purge/100K 唤醒风暴实证；收集失败台对比 CPU/I/O 遥测、三平台 CI 复验、Linux/macOS 8-Cell 分片、1M_LOGICAL 裸金属或发布跨平台生产量级声明前必复审。DEL-CAP 优先复验多个计划共享窗口的上限，并测量驱动完整周期延迟。"
 
 - id: RISK-B-08
   # 224 份为 2026-11-22 基线。2026-12-13 主线评审入账后共 225 份，阶段 E 占 31 份。实时计数见 evidence-index.yaml。

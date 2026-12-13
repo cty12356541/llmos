@@ -164,21 +164,24 @@ impl SqlitePlanAuthority {
         at_ms: u64,
     ) -> Result<bool, PlanStoreError> {
         let state = {
-            let connection = self.lock()?;
-            connection.prepare_cached(
-                "SELECT n.node_state FROM plan_materialization_requests r
-                 JOIN plan_nodes n USING (plan_id, task_node_id)
-                 WHERE r.status = 1 AND r.plan_id = ?1 AND r.task_node_id = ?2 AND r.idempotency_key = ?3"
-            )?.query_row(
-                params![plan_id.as_bytes().as_slice(), node_id.as_bytes().as_slice(), key.as_bytes().as_slice()],
-                |row| row.get(0),
-            ).optional()?
+            // Decode both durable records in one read snapshot. A stale
+            // report is harmless, but corrupt rows must not reach Task.
+            let mut connection = self.lock()?;
+            let snapshot = connection.transaction()?;
+            let pending = load_pending_request_for_node(&snapshot, plan_id, node_id)?;
+            if pending.is_none_or(|record| record.idempotency_key != key) {
+                return Ok(false);
+            }
+            let node = load_plan_node(&snapshot, plan_id, node_id)?
+                .ok_or(PlanStoreError::CorruptRecord("pending node missing"))?;
+            snapshot.commit()?;
+            node.state
         };
-        if state == Some(crate::model::encode_state(PlanNodeState::Cancelled)) {
+        if state == PlanNodeState::Cancelled {
             self.close_cancelled_materializations(at_ms)?;
             return Ok(false);
         }
-        Ok(state.is_some())
+        Ok(true)
     }
 
     /// Whether cancellation overtook any gate round. The driver only issues

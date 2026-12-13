@@ -1,6 +1,6 @@
 # 阶段 B 权威进度单
 
-> 2026-12-13 · [ROAD-B-004 后续复验](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)修复同一计划库的跨计划物化超额、取消竞态与恢复重复计席。阶段 B 原有退出记录不变。
+> 2026-12-13 · [ROAD-B-004 后续复验](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)修复同一计划库的跨计划物化超额、取消竞态与恢复重复计席。常驻驱动已通过万节点正反序对照，采用有界选择。阶段 B 原有退出记录不变。
 
 > 本轮（2026-09-21 第九十二增量·W34-D 退出定案）阶段 B 退出评审收口：维护者审阅退出评审包（[W34-A 六门矩阵](../evidence/stage-b/reviews/w34a-six-gate-matrix.md)：B-002/003/004/006 SATISFIED-WITH-BOUNDARIES、B-001/005 PARTIAL-residuals、无 OPEN 门；P0=0；claims 71/risks 12 全量回填 lint 0）后回复「继续」，按 §6.5.4 保留用户门批准退出——§6 状态翻转 `IN_PROGRESS / NOT EXITED` → `EXITED`。具名 residual 显式移交阶段 C（§6.5.6 清单 17 项，含升级条款 RISK-B-12）；收口 CI [run 35540402321](https://github.com/cty12356541/llmos/actions/runs/35540402321) 四腿全绿。生产量级声明与退出解耦（门原文禁令保持有效）。本增量不改任何能力 Claim 状态；阶段 C 编排另立。
 

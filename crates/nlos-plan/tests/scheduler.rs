@@ -40,6 +40,7 @@ use nlos_task::{
     TaskStoreError,
 };
 use nlos_types::{IdempotencyKey, TaskNodeId, TaskPlanId};
+use rusqlite::{Connection, config::DbConfig};
 
 /// Tier whose working-set dimension is zero: every consult projects
 /// `active + 1 > 0` and denies (`WorkingSetAdmissionDenied`).
@@ -397,6 +398,140 @@ fn fresh_turns_count_committed_requests_for_both_selectors() {
         );
         assert_eq!(plans.inspect_materialization_seats().unwrap(), 2);
     }
+}
+
+// Inject media damage through a separate connection to this disposable
+// database. Neither the authority nor its connection has checks disabled.
+fn damage(path: &std::path::Path, sql: &str) {
+    let raw = Connection::open(path).unwrap();
+    raw.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)
+        .unwrap();
+    raw.pragma_update(None, "ignore_check_constraints", true)
+        .unwrap();
+    assert_eq!(raw.execute(sql, []).unwrap(), 1);
+}
+
+const BAD_NODE: &str = "UPDATE plan_nodes SET node_kind = 77 WHERE node_key = zeroblob(16)";
+const BAD_REQUEST: &str =
+    "UPDATE plan_materialization_requests SET request_id = x'42' WHERE status = 1";
+
+#[test]
+fn corrupt_pending_rows_abort_even_stale_reports_before_consult() {
+    for sql in [BAD_NODE, BAD_REQUEST] {
+        let root = Root::new("bad-pending");
+        let path = root.0.join("plans.sqlite3");
+        let plans = SqlitePlanAuthority::open(&path).unwrap();
+        let plan = plans
+            .apply_plan_revision_ungated(revision_request(
+                None,
+                vec![node(0, 1), node(1, 1)],
+                1,
+                1_000,
+            ))
+            .unwrap()
+            .receipt()
+            .plan_id;
+        let node_id = node_id_of(&plans, plan, [0; 16]);
+        plans
+            .request_materialization(MaterializationRequest {
+                plan_id: plan,
+                node_id,
+                idempotency_key: IdempotencyKey::from_bytes([9; 16]),
+                requested_at_ms: 2_000,
+            })
+            .unwrap();
+        let mut scheduler = MaterializationScheduler::new(1);
+        let stale = scheduler.select_bounded(&plans, plan).unwrap();
+        assert_eq!(stale.selections.len(), 1);
+        damage(&path, sql);
+        let unused = FlakyConsult::new(1);
+        assert!(matches!(
+            scheduler.drive(&plans, &stale, &unused, 2_001),
+            Err(PlanStoreError::CorruptRecord(_))
+        ));
+        assert_eq!(unused.failures_left.load(Ordering::SeqCst), 1);
+        for window in [0, 1, 2] {
+            scheduler.set_window(window);
+            for select in [
+                MaterializationScheduler::select,
+                MaterializationScheduler::select_bounded,
+            ] {
+                assert!(matches!(
+                    select(&scheduler, &plans, plan),
+                    Err(PlanStoreError::CorruptRecord(_))
+                ));
+            }
+        }
+        assert_eq!(plans.inspect_materialization_seats().unwrap(), 1);
+    }
+}
+
+#[test]
+fn corrupt_selected_or_occupied_rows_abort_but_the_unvisited_tail_stays_bounded() {
+    for occupied in [false, true] {
+        let root = Root::new("bad-window");
+        let path = root.0.join("plans.sqlite3");
+        let plans = SqlitePlanAuthority::open(&path).unwrap();
+        let plan = plans
+            .apply_plan_revision_ungated(revision_request(None, vec![node(0, 1)], 1, 1_000))
+            .unwrap()
+            .receipt()
+            .plan_id;
+        let mut scheduler = MaterializationScheduler::new(1);
+        if occupied {
+            let pass = scheduler
+                .run_pass_bounded(&plans, plan, &FlakyConsult::new(0), 2_000)
+                .unwrap();
+            assert_eq!(pass.approved, 1);
+        }
+        damage(&path, BAD_NODE);
+        scheduler.set_window(0);
+        if !occupied {
+            assert_eq!(
+                scheduler.select_bounded(&plans, plan).unwrap().selections,
+                []
+            );
+            assert!(matches!(
+                scheduler.select(&plans, plan),
+                Err(PlanStoreError::CorruptRecord(_))
+            ));
+        }
+        scheduler.set_window(1);
+        assert!(matches!(
+            scheduler.select_bounded(&plans, plan),
+            Err(PlanStoreError::CorruptRecord(_))
+        ));
+    }
+}
+
+struct DamageDuringConsult<'a>(&'a std::path::Path);
+
+impl AdmissionConsult for DamageDuringConsult<'_> {
+    type Error = Infallible;
+
+    fn consult_materialization(&self, other: u64) -> Result<AdmissionConsultOutcome, Self::Error> {
+        damage(self.0, BAD_NODE);
+        DenyAll.consult_materialization(other)
+    }
+}
+
+#[test]
+fn corruption_during_consult_is_a_storage_failure_without_window_shrink() {
+    let root = Root::new("bad-resolution");
+    let path = root.0.join("plans.sqlite3");
+    let plans = SqlitePlanAuthority::open(&path).unwrap();
+    let plan = plans
+        .apply_plan_revision_ungated(revision_request(None, vec![node(0, 1)], 1, 1_000))
+        .unwrap()
+        .receipt()
+        .plan_id;
+    let mut scheduler = MaterializationScheduler::new(2);
+    assert!(matches!(
+        scheduler.run_pass_bounded(&plans, plan, &DamageDuringConsult(&path), 2_000),
+        Err(PlanStoreError::CorruptRecord(_))
+    ));
+    assert_eq!(scheduler.window(), 2);
+    assert_eq!(plans.inspect_materialization_seats().unwrap(), 1);
 }
 
 struct CancelDuringConsult<'a> {
