@@ -27,7 +27,7 @@ desktop/
 ├── src/                    # TypeScript 前端(views:恢复/语义/资源/任务/进程/资源查询/指标/资源监控/应用表面/控制动作/权限预算/一致性自检/配置)
 └── src-tauri/
     ├── Cargo.toml          # 独立 workspace 根;path deps → ../../crates/*
-    ├── tauri.conf.json     # bundle.active=false(打包/签名是后续波次)
+    ├── tauri.conf.json     # bundle.active=false，本地试制单独开启
     ├── src/
     │   ├── lib.rs          # 命令注册
     │   ├── ipc.rs          # 认证 IPC 客户端接线 + 全部 #[tauri::command](读 + W32-B 写)
@@ -46,7 +46,9 @@ desktop/
 
 ## 构建与运行(本机 macOS 验证过)
 
-前置:Node ≥ 20、Rust 1.97+(与仓库 rust-toolchain 一致)、Xcode CLT。
+使用 Node ≥ 20、[仓库指定的 Rust 工具链](../rust-toolchain.toml)与 Xcode CLT。
+
+[本地试制包](../docs/evidence/stage-e/e-dist-001-macos-shell-20261213.md)仅包含桌面壳，需另行准备守护进程与身份。所有 macOS 构建的最低版本声明为 11.0。已核对 arm64 应用包的声明与嵌入脚本，未验证 macOS 11 或 Intel 实机。日常构建关闭打包。
 
 ```sh
 cd desktop

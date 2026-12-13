@@ -298,7 +298,9 @@
 
 ## 4. `build-trial-bundle` 本地试用桌面打包与 `E-deferred` 商业公证边界
 
-仓库跟踪的 `desktop/src-tauri/tauri.conf.json` 默认保持 `"bundle": { "active": false }`，以避免日常 `cargo test` / 开发编译产生庞大安装包开销。当开发者需要在本机生成可安装的桌面试用包时，请使用专用构建脚本 [desktop/scripts/build-trial-bundle.ps1](../../desktop/scripts/build-trial-bundle.ps1)（Windows）或 [desktop/scripts/build-trial-bundle.sh](../../desktop/scripts/build-trial-bundle.sh)（macOS / Linux）。
+仓库跟踪的 `desktop/src-tauri/tauri.conf.json` 默认保持 `bundle.active=false`，以避免日常 `cargo test` / 开发编译产生庞大安装包开销。当开发者需要在本机生成可安装的桌面试用包时，请使用专用构建脚本 [desktop/scripts/build-trial-bundle.ps1](../../desktop/scripts/build-trial-bundle.ps1)（Windows）或 [desktop/scripts/build-trial-bundle.sh](../../desktop/scripts/build-trial-bundle.sh)（macOS / Linux）。
+
+[2026-12-13 的 macOS 试制记录](../evidence/stage-e/e-dist-001-macos-shell-20261213.md)核对了 arm64 桌面壳和嵌入脚本。所有 macOS 包的最低版本声明均为 11.0，未做该版本或 Intel 机器运行验证。桌面壳不含独立守护进程与 CLI，未做发行签名与公证。
 
 ### 4.1 预检模式与完整本地打包命令
 

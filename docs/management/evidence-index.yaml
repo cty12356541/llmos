@@ -1321,6 +1321,13 @@
   assurance: H3
   date: "2026-12-13"
 # ---------------------------------------------------------------------------
+- id: e-dist-001-macos-shell-20261213
+  path: docs/evidence/stage-e/e-dist-001-macos-shell-20261213.md
+  title: "E-DIST-001 macOS 桌面壳试制与最低版本声明复核"
+  scope: "本机 arm64 试制包内 plist 和二进制最低版本均为 11.0，验包及前端逐字节对照通过。未验安装、商业签名、公证、Intel 或最低版本实机。"
+  assurance: H3
+  date: "2026-12-13"
+# ---------------------------------------------------------------------------
 # Stage E W82 External Dogfood Upstream Issue Report Registration
 # ---------------------------------------------------------------------------
 - id: e-dogfood-001-qq-agent-l015-channel-payload-bound

@@ -425,6 +425,7 @@ flowchart LR
 | DEL-DATA-APP | [带图报告](../evidence/stage-e/e-data-001-offline-report-20261213.md)已在独立进程重开、编辑、查询和导出。树外 41 项和升级门 11 项通过 | 用新签名批次在独立宿主复验同一程序、并发提交与卸载后保留 |
 | ROAD-B-004 | [同库窗口复验](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)批准与实占均为 1、1、2。轮转、恢复与有界选择整轮对照均通过 | 检验其他负载与非调度器入口 |
 | ROAD-A-003 | [无模型测试 §6](../evidence/stage-e/e-eco-001-road-a003-pure-code-no-model-20261122.md)改用 14 项固定环境标记，消除继承代理造成的假失败。继承、代理、空环境三轮各过 2 项 | 保留强杀恢复和孙进程零泄漏拒绝测试 |
+| DEL-DIST | [macOS 桌面壳](../evidence/stage-e/e-dist-001-macos-shell-20261213.md)完成 arm64 本地构建，元数据与二进制最低声明均为 11.0，包内脚本一致 | 补齐运行时与身份、实机安装和回滚、签名与公证。最低版本运行与 Intel 另验 |
 | DEL-SDK | [Python wheel](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md)已在独立构建环境固定 7 项依赖，3.12 和 3.13 以公开客户端完成本机通道写入、重放与重连 | 独立机器、发行包和其他服务分项验收，SDK-3 保持部分通过 |
 | ROAD-D-001 | [两条路径的入口复验](../evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md)确认未创建新任务。界面限定预览，按会话保护目录和草稿 | 接通安装、授权、任务准入和执行回执，再由非开发者验证 |
 | D-IPC-ENUM | [控制命令](../evidence/stage-d/d-ipc-002-command-ownership-20261213.md)在同一进程内支持原用户断线后查询和同号核对 | 模拟宿主下桌面查证 42 项通过。核验真实桌面、重启恢复及淘汰标识限额 |
