@@ -56,6 +56,8 @@ Rust 继续作为阶段 B 核心实现语言。增加 Go、C# 或其他 SDK 不�
 
 ## 4. 当前候选分层
 
+> 2026-12-13 · [Python wheel 与本机通道](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md)在独立环境中实测目录协商、旧代拒绝、幂等重放与断开重连。消费端只安装本地构建的 wheel。Python 维持 SDK-3 部分通过，仍须验证其余服务、真实分发与外部使用。
+
 > 2026-11-21 校准口径（[del-base-coverage-audit.md §5 表 4](./del-base-coverage-audit.md#5-表-4多语言-sdk-探针-vs-正式支持等级矩阵)）：严格禁止宣称任何语言达到 `SDK-4 OFFICIAL SDK`。
 
 | 优先级 | 语言 | 当前证据级别 | 当前定位 | 主要价值 | 主要待证风险 |

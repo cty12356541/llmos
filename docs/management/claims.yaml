@@ -473,14 +473,18 @@
   status: PARTIAL_PASS
   implementation_refs:
     - docs/management/language-sdk-support-plan.md
-  test_refs: []
+  test_refs:
+    - sdk/python/scripts/verify_wheel_daemon.py
+    - sdk/python/scripts/wheel_daemon_client.py
   evidence_refs:
     - docs/evidence/stage-b/b-sdk-go-001-golden-probe.md
     - docs/evidence/stage-b/b-sdk-csharp-001-golden-probe.md
     - docs/evidence/stage-e/w82-d-py-sdk-20261121.md
+    - docs/evidence/stage-e/e-sdk-001-installed-channel-20261213.md
     - docs/evidence/stage-e/w82-d-ts-sdk-20261121.md
   assurance: H2
   limitations:
+    - "[2026-12-13] E-SDK-001 在 macOS 上以本地 wheel 实测通道协商、代次拒绝、重放与重连。未覆盖发行渠道、全服务与进程重启。"
     - "官方语言集合评估未定案（Java/Kotlin、Swift、C/C++ 需求驱动复审）；Go/C# golden 探针已解封执行且复验零漂移（X-3 前半，W29-G/W34-A §7）"
     - "Rust/TypeScript/Python 三语言现有 PARTIAL PASS 证据保持有效（§5 行 1281）；TS/Python conformance 未钉 W28-D/W29-D/W32-G 新臂/新视图 golden（Deferred minor，W34-A §7 X-3 行）；长期 SDK packaging/维护面未决"
     - "[后续承接] 2026-11-21 W82-D 与 DEL-BASE §5 表 4 统一为 SDK-0..4 评估口径（见 language-sdk-support-plan.md）：Rust 为仓内 SDK-3（非 SDK-4），Python / TypeScript 已通过 w82-d-py-sdk-20261121.md / w82-d-ts-sdk-20261121.md 在 macOS 完成 12 通道窄腰客户端与认证一致（SDK-2 PASS + SDK-3 PARTIAL_PASS，缺 Daemon 全 8 通道挂载与三平台 CI/PyPI/npm 发布），Go / C# 维持 SDK-0 + SDK-1 PARTIAL（缺 v1.1 黄金向量），全仓零语言达到 SDK-4"
@@ -2447,6 +2451,8 @@
     - tools/check_golden_immutability.py
     - crates/nlos-certify/src/gate1_protocol.rs
   test_refs:
+    - sdk/python/scripts/verify_wheel_daemon.py
+    - sdk/python/scripts/wheel_daemon_client.py
     - tests/conformance/schema/test_golden_immutability.py
     - tests/conformance/schema/test_sabi_compat_diff_gate.py
     - crates/nlos-certify/tests/certify_pipeline_gate.rs
@@ -2457,9 +2463,11 @@
     - docs/evidence/stage-c/w73-qq-agent-dogfood-closure.md
     - docs/evidence/stage-e/w82-b-contract-20261116.md
     - docs/evidence/stage-e/w82-d-py-sdk-20261121.md
+    - docs/evidence/stage-e/e-sdk-001-installed-channel-20261213.md
     - docs/evidence/stage-e/w82-d-ts-sdk-20261121.md
   assurance: H4
   limitations:
+    - "[2026-12-13] E-SDK-001 在 macOS 上以本地 wheel 实测通道协商、代次拒绝、重放与重连。未覆盖发行渠道、全服务与进程重启。"
     - "SATISFIED-WITH-BOUNDARIES：已交付 SABI v1.0 9/9 冻结通道黄金线级语料不可变门禁（v1.0 基线不变，W82-B1 已纯增量扩至 12 通道 v1.1，W82-D Py/TS SDK 已完成 macOS 本地 12 通道一致性校验）与商店上架 Gate 1 自动化一致性认证；驱动包扩展副作用清单 sidecar 与 nlos-package 四键基础清单的语法分界已在 E-MARKET-001 如实记录"
   source: "stage-e-progress.md §E.1.1 / §E.2.2 E1,E5（W77,W79）：PARTIAL_PASS"
 

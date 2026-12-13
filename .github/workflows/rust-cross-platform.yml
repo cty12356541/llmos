@@ -140,6 +140,16 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace
 
+      - name: Exercise installed Python SDK against a local daemon
+        run: |
+          cargo build --locked -p nlos-system-control --features daemon --bin system-control-daemon
+          wheels="$RUNNER_TEMP/nlos-wheelhouse"
+          python -I -B -m pip download --only-binary=:all: -d "$wheels" -r sdk/python/scripts/requirements-verify.txt
+          python -I -B -m pip install --no-index --find-links "$wheels" --upgrade setuptools wheel
+          daemon=target/debug/system-control-daemon
+          if [[ "$RUNNER_OS" == "Windows" ]]; then daemon="$daemon.exe"; fi
+          python -I -B sdk/python/scripts/verify_wheel_daemon.py --daemon "$daemon" --wheelhouse "$wheels"
+
       - name: Fetch locked example dependencies for all targets
         run: |
           cargo fetch --locked --manifest-path examples/ecosystem-apps/Cargo.toml

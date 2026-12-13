@@ -1,0 +1,9 @@
+# Toolchain and consumer wheels for the offline test. Runtime constraints
+# still come from sdk/python/pyproject.toml.
+setuptools==84.2.1
+wheel==0.48.0
+packaging==26.4
+-r ../../../requirements-schema.txt
+pynacl==1.6.2
+cffi==2.1.1
+pycparser==3.12
