@@ -29,7 +29,7 @@
 //!   keys are restart-stable and per-round fresh.
 //!
 //! **Window semantics**: the window bounds concurrent materialization
-//! seats = pending gate rounds + nodes in the W31-A window band
+//! seats, one per distinct node with a pending gate round or in the band
 //! (`MATERIALIZING/ACTIVE/CHECKPOINTED/REHYDRATING`; `EVICTED` and
 //! terminal states released their seats). Each admission rejection
 //! shrinks the window by one seat (floor 1, so sustained pressure keeps
@@ -62,10 +62,9 @@
 //! decisions (派发决策) stay with the controller; nothing here runs,
 //! authorizes, or bypasses the gate.
 //!
-//! Known limitation (registered in the lane evidence): a node cancelled
-//! while its gate round is `PENDING` leaves a dead round that still
-//! counts as a seat; cancel-vs-in-flight-round reconciliation is
-//! controller/W31-C territory. Storage failures abort the pass
+//! The daemon closes cancelled pending rounds before budgeting a cycle.
+//! Selections are advisory: a fresh request checks store-wide occupancy
+//! again while acquiring its seat. Storage failures abort the pass
 //! (`PlanStoreError::Sqlite`); typed gate refusals are per-node
 //! [`SchedulerDecision::DriveRefused`] entries.
 
@@ -80,8 +79,8 @@ use crate::materialization::{
 };
 use crate::model::{
     MaterializationAdmission, MaterializationAdmissionVerdict, MaterializationRejection,
-    MaterializationRequest, MaterializationResolution, MaterializationResolutionDecision,
-    PlanNodeState, SCHEDULER_REQUEST_KEY_DOMAIN, decode_state,
+    MaterializationRequest, MaterializationRequestDecision, MaterializationResolution,
+    MaterializationResolutionDecision, PlanNodeState, SCHEDULER_REQUEST_KEY_DOMAIN, decode_state,
 };
 use crate::store::{
     SqlitePlanAuthority, decode_node_row, decode_u64, digest16, encode_u64, load_plan_head,
@@ -168,7 +167,7 @@ pub struct SelectionReport {
     pub plan_id: TaskPlanId,
     /// The window bound this report was computed under.
     pub window: u64,
-    /// Pending gate rounds + window-band nodes at scan time.
+    /// Distinct nodes with pending gate rounds or in the window band.
     pub seats_in_use: u64,
     pub selections: Vec<SelectionEntry>,
     pub skips: Vec<SkipEntry>,
@@ -273,7 +272,8 @@ const BOUNDED_PENDING_REQUESTS_SQL: &str = "SELECT task_node_id, idempotency_key
      FROM plan_materialization_requests
      WHERE plan_id = ?1 AND status = 1";
 
-const BOUNDED_PENDING_NODE_STATE_SQL: &str = "SELECT node_state, first_declared_at_ms
+const BOUNDED_PENDING_NODE_STATE_SQL: &str =
+    "SELECT node_state, first_declared_at_ms, declared_revision
      FROM plan_nodes
      WHERE plan_id = ?1 AND task_node_id = ?2";
 
@@ -303,6 +303,42 @@ fn state_can_await_materialization(state: PlanNodeState) -> bool {
             | PlanNodeState::WaitingResource
             | PlanNodeState::Rehydrating
     )
+}
+
+/// Build the set of rounds that need no *additional* seat. Rehydration
+/// keeps its band seat through a fresh gate round. Only an already-open
+/// request can proceed during a stop or after shrinking below occupancy.
+fn reserved_rounds(
+    connection: &Connection,
+    plan_id: TaskPlanId,
+    window: u64,
+    store_occupancy: u64,
+    rounds: &mut HashMap<TaskNodeId, SelectionKind>,
+) -> Result<u64, PlanStoreError> {
+    let plan_bytes = plan_id.as_bytes().as_slice();
+    let band: i64 = connection.query_row(BOUNDED_BAND_SEATS_SQL, params![plan_bytes], |row| {
+        row.get(0)
+    })?;
+    let mut seats = decode_u64(band)?.saturating_add(rounds.len() as u64);
+    // REHYDRATING is the only state shared by the band and the awaiting
+    // states. Walk that index range even if the fresh-seat budget is zero.
+    let mut statement = connection.prepare_cached(
+        "SELECT task_node_id FROM plan_nodes WHERE plan_id = ?1 AND node_state = 10",
+    )?;
+    let mut rows = statement.query(params![plan_bytes])?;
+    while let Some(row) = rows.next()? {
+        let node_id = TaskNodeId::from_bytes(fixed16_col(row, 0, "rehydrating node id")?);
+        if let std::collections::hash_map::Entry::Vacant(slot) = rounds.entry(node_id) {
+            slot.insert(SelectionKind::NewGateRound);
+        } else {
+            seats -= 1;
+        }
+    }
+    seats = seats.max(store_occupancy);
+    if seats > window || window == 0 {
+        rounds.retain(|_, kind| matches!(kind, SelectionKind::AdoptPendingGateRound { .. }));
+    }
+    Ok(seats)
 }
 
 fn scheduler_request_key(node_id: TaskNodeId, retry_round: u64) -> IdempotencyKey {
@@ -384,6 +420,21 @@ impl MaterializationScheduler {
         authority: &SqlitePlanAuthority,
         plan_id: TaskPlanId,
     ) -> Result<SelectionReport, PlanStoreError> {
+        self.select_with_occupancy(authority, plan_id, 0)
+    }
+
+    /// Applies the same selection policy with a store-wide occupancy
+    /// snapshot. The worker rechecks actual occupancy while reserving.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::select`].
+    pub fn select_with_occupancy(
+        &self,
+        authority: &SqlitePlanAuthority,
+        plan_id: TaskPlanId,
+        store_occupancy: u64,
+    ) -> Result<SelectionReport, PlanStoreError> {
         let connection = authority.lock()?;
         if load_plan_head(&connection, plan_id)?.is_none() {
             return Err(PlanStoreError::PlanNotFound(plan_id));
@@ -405,7 +456,7 @@ impl MaterializationScheduler {
             .map(decode_node_row)
             .collect::<Result<Vec<_>, _>>()?;
 
-        let mut pending: HashMap<TaskNodeId, IdempotencyKey> = HashMap::new();
+        let mut reserved: HashMap<TaskNodeId, SelectionKind> = HashMap::new();
         {
             let mut statement = connection.prepare(&format!(
                 "SELECT {REQUEST_COLUMNS}
@@ -416,47 +467,41 @@ impl MaterializationScheduler {
                 statement.query_map(params![plan_id.as_bytes().as_slice()], raw_request_row)?;
             for row in rows {
                 let record = decode_request_row(row?)?;
-                pending.insert(record.node_id, record.idempotency_key);
+                reserved.insert(
+                    record.node_id,
+                    SelectionKind::AdoptPendingGateRound {
+                        request_key: record.idempotency_key,
+                    },
+                );
             }
         }
 
-        let band_seats: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM plan_nodes
-             WHERE plan_id = ?1 AND node_state IN (6, 7, 8, 10)",
-            params![plan_id.as_bytes().as_slice()],
-            |row| row.get(0),
+        let seats_in_use = reserved_rounds(
+            &connection,
+            plan_id,
+            self.window,
+            store_occupancy,
+            &mut reserved,
         )?;
-        let pending_seats = u64::try_from(pending.len()).unwrap_or(u64::MAX);
-        let seats_in_use = decode_u64(band_seats)?.saturating_add(pending_seats);
         let mut budget = self.window.saturating_sub(seats_in_use);
 
         let mut selections = Vec::new();
         let mut skips = Vec::new();
         for node in nodes {
-            if let Some(request_key) = pending.get(&node.node_id) {
-                if !state_can_await_materialization(node.state) {
-                    skips.push(SkipEntry {
-                        node_id: node.node_id,
-                        reason: SelectionSkipReason::NotAwaitingMaterialization {
-                            current: node.state,
-                        },
-                    });
-                    continue;
-                }
-                selections.push(SelectionEntry {
-                    node_id: node.node_id,
-                    kind: SelectionKind::AdoptPendingGateRound {
-                        request_key: *request_key,
-                    },
-                });
-                continue;
-            }
             if !state_can_await_materialization(node.state) {
                 skips.push(SkipEntry {
                     node_id: node.node_id,
                     reason: SelectionSkipReason::NotAwaitingMaterialization {
                         current: node.state,
                     },
+                });
+                continue;
+            }
+            let held = reserved.get(&node.node_id);
+            if let Some(&kind @ SelectionKind::AdoptPendingGateRound { .. }) = held {
+                selections.push(SelectionEntry {
+                    node_id: node.node_id,
+                    kind,
                 });
                 continue;
             }
@@ -468,14 +513,16 @@ impl MaterializationScheduler {
                 });
                 continue;
             }
-            if budget == 0 {
+            if budget == 0 && held.is_none() {
                 skips.push(SkipEntry {
                     node_id: node.node_id,
                     reason: SelectionSkipReason::WindowExhausted,
                 });
                 continue;
             }
-            budget -= 1;
+            if held.is_none() {
+                budget -= 1;
+            }
             selections.push(SelectionEntry {
                 node_id: node.node_id,
                 kind: SelectionKind::NewGateRound,
@@ -518,13 +565,28 @@ impl MaterializationScheduler {
         authority: &SqlitePlanAuthority,
         plan_id: TaskPlanId,
     ) -> Result<SelectionReport, PlanStoreError> {
+        self.select_bounded_with_occupancy(authority, plan_id, 0)
+    }
+
+    /// Applies the same selection policy with a store-wide occupancy
+    /// snapshot. The worker rechecks actual occupancy while reserving.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::select_bounded`].
+    pub fn select_bounded_with_occupancy(
+        &self,
+        authority: &SqlitePlanAuthority,
+        plan_id: TaskPlanId,
+        store_occupancy: u64,
+    ) -> Result<SelectionReport, PlanStoreError> {
         let connection = authority.lock()?;
         if load_plan_head(&connection, plan_id)?.is_none() {
             return Err(PlanStoreError::PlanNotFound(plan_id));
         }
         let plan_bytes = plan_id.as_bytes().as_slice();
 
-        let mut remaining_pending: HashMap<TaskNodeId, IdempotencyKey> = HashMap::new();
+        let mut remaining_reserved: HashMap<TaskNodeId, SelectionKind> = HashMap::new();
         {
             let mut statement = connection.prepare_cached(BOUNDED_PENDING_REQUESTS_SQL)?;
             let mut rows = statement.query(params![plan_bytes])?;
@@ -536,16 +598,20 @@ impl MaterializationScheduler {
                     1,
                     "materialization idempotency key",
                 )?);
-                remaining_pending.insert(node_id, request_key);
+                remaining_reserved.insert(
+                    node_id,
+                    SelectionKind::AdoptPendingGateRound { request_key },
+                );
             }
         }
 
-        let band_seats: i64 =
-            connection.query_row(BOUNDED_BAND_SEATS_SQL, params![plan_bytes], |row| {
-                row.get(0)
-            })?;
-        let pending_seats = u64::try_from(remaining_pending.len()).unwrap_or(u64::MAX);
-        let seats_in_use = decode_u64(band_seats)?.saturating_add(pending_seats);
+        let seats_in_use = reserved_rounds(
+            &connection,
+            plan_id,
+            self.window,
+            store_occupancy,
+            &mut remaining_reserved,
+        )?;
         let mut budget = self.window.saturating_sub(seats_in_use);
 
         let mut selections = Vec::new();
@@ -555,18 +621,18 @@ impl MaterializationScheduler {
             scan_awaiting_bounded(
                 &connection,
                 plan_id,
-                &mut remaining_pending,
+                &mut remaining_reserved,
                 &mut budget,
                 &mut selections,
                 &mut skips,
             )?;
         }
 
-        if !remaining_pending.is_empty() {
-            resolve_remaining_pending(
+        if !remaining_reserved.is_empty() {
+            resolve_remaining_reserved(
                 &connection,
                 plan_id,
-                &remaining_pending,
+                &remaining_reserved,
                 &mut selections,
                 &mut skips,
             )?;
@@ -598,6 +664,15 @@ impl MaterializationScheduler {
         admission: &C,
         at_ms: u64,
     ) -> Result<SchedulerPassSummary, PlanStoreError> {
+        self.drive_with_new_round_count(authority, report, admission, at_ms)
+            .map(|(summary, _)| summary)
+    }
+
+    fn begin_pass(
+        &mut self,
+        report: &SelectionReport,
+        at_ms: u64,
+    ) -> (PassMarker, SchedulerPassSummary) {
         let marker = PassMarker {
             pass: self.next_pass,
             at_ms,
@@ -624,7 +699,84 @@ impl MaterializationScheduler {
             );
             summary.skipped += 1;
         }
+        (marker, summary)
+    }
+
+    /// Drives either selector's report and also returns how many fresh
+    /// requests this pass committed. An adoption can go stale between
+    /// selection and drive, so its presence in the report cannot tell
+    /// the caller whether this plan took a fresh turn.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::drive`].
+    pub fn drive_with_new_round_count<C: AdmissionConsult>(
+        &mut self,
+        authority: &SqlitePlanAuthority,
+        report: &SelectionReport,
+        admission: &C,
+        at_ms: u64,
+    ) -> Result<(SchedulerPassSummary, u64), PlanStoreError> {
+        let (marker, mut summary) = self.begin_pass(report, at_ms);
+        let mut new_rounds = 0;
         for entry in &report.selections {
+            let request_key = match entry.kind {
+                SelectionKind::AdoptPendingGateRound { request_key } => {
+                    if !authority.can_adopt_materialization(
+                        report.plan_id,
+                        entry.node_id,
+                        request_key,
+                        at_ms,
+                    )? {
+                        summary.skipped += 1;
+                        continue;
+                    }
+                    request_key
+                }
+                SelectionKind::NewGateRound => {
+                    let history = authority
+                        .inspect_node_materialization_requests(report.plan_id, entry.node_id)?;
+                    let retry_round = u64::try_from(history.len()).unwrap_or(u64::MAX);
+                    let request_key = scheduler_request_key(entry.node_id, retry_round);
+                    let request = MaterializationRequest {
+                        plan_id: report.plan_id,
+                        node_id: entry.node_id,
+                        idempotency_key: request_key,
+                        requested_at_ms: marker.at_ms,
+                    };
+                    match authority.request_materialization_in_window(&request, Some(self.window)) {
+                        Ok(Some(MaterializationRequestDecision::Requested(_))) => {
+                            new_rounds += 1;
+                            request_key
+                        }
+                        Ok(Some(MaterializationRequestDecision::Replayed(_))) => continue,
+                        Ok(None) => {
+                            self.record(
+                                marker,
+                                SchedulerDecision::Skipped {
+                                    node_id: entry.node_id,
+                                    reason: SelectionSkipReason::WindowExhausted,
+                                },
+                            );
+                            summary.skipped += 1;
+                            continue;
+                        }
+                        Err(PlanStoreError::Sqlite(error)) => {
+                            return Err(PlanStoreError::Sqlite(error));
+                        }
+                        Err(error) => {
+                            self.record(
+                                marker,
+                                SchedulerDecision::DriveRefused {
+                                    node_id: entry.node_id,
+                                    error,
+                                },
+                            );
+                            continue;
+                        }
+                    }
+                }
+            };
             summary.selected += 1;
             self.record(
                 marker,
@@ -633,53 +785,18 @@ impl MaterializationScheduler {
                     kind: entry.kind,
                 },
             );
-            match entry.kind {
-                SelectionKind::AdoptPendingGateRound { request_key } => {
-                    self.consult_and_resolve(
-                        authority,
-                        entry.node_id,
-                        request_key,
-                        admission,
-                        marker,
-                        &mut summary,
-                    )?;
-                }
-                SelectionKind::NewGateRound => {
-                    let history = authority
-                        .inspect_node_materialization_requests(report.plan_id, entry.node_id)?;
-                    let retry_round = u64::try_from(history.len()).unwrap_or(u64::MAX);
-                    let request_key = scheduler_request_key(entry.node_id, retry_round);
-                    match authority.request_materialization(MaterializationRequest {
-                        plan_id: report.plan_id,
-                        node_id: entry.node_id,
-                        idempotency_key: request_key,
-                        requested_at_ms: marker.at_ms,
-                    }) {
-                        Ok(_) => self.consult_and_resolve(
-                            authority,
-                            entry.node_id,
-                            request_key,
-                            admission,
-                            marker,
-                            &mut summary,
-                        )?,
-                        Err(PlanStoreError::Sqlite(error)) => {
-                            return Err(PlanStoreError::Sqlite(error));
-                        }
-                        Err(error) => self.record(
-                            marker,
-                            SchedulerDecision::DriveRefused {
-                                node_id: entry.node_id,
-                                error,
-                            },
-                        ),
-                    }
-                }
-            }
+            self.consult_and_resolve(
+                authority,
+                entry.node_id,
+                request_key,
+                admission,
+                marker,
+                &mut summary,
+            )?;
         }
 
         summary.window_after = self.window;
-        Ok(summary)
+        Ok((summary, new_rounds))
     }
 
     /// One pass: the Global tier selects, the Worker tier drives.
@@ -764,10 +881,13 @@ impl MaterializationScheduler {
             verdict,
             resolved_at_ms: marker.at_ms,
         }) {
+            // A concurrent driver may already have closed this round.
+            // Its replay neither acquires a seat nor shrinks the window.
             Ok(
-                MaterializationResolutionDecision::Approved(approval)
-                | MaterializationResolutionDecision::ReplayedApproved(approval),
-            ) => {
+                MaterializationResolutionDecision::ReplayedApproved(_)
+                | MaterializationResolutionDecision::ReplayedRejected(_),
+            ) => {}
+            Ok(MaterializationResolutionDecision::Approved(approval)) => {
                 self.record(
                     marker,
                     SchedulerDecision::Approved {
@@ -778,10 +898,9 @@ impl MaterializationScheduler {
                 );
                 summary.approved += 1;
             }
-            Ok(
-                MaterializationResolutionDecision::Rejected(record)
-                | MaterializationResolutionDecision::ReplayedRejected(record),
-            ) => {
+            Ok(MaterializationResolutionDecision::Rejected(record))
+                if record.is_cancelled_by_plan() => {}
+            Ok(MaterializationResolutionDecision::Rejected(record)) => {
                 let reason = record
                     .rejection
                     .expect("rejected rows carry their typed reason");
@@ -889,7 +1008,7 @@ fn unresolved_dependencies_for(
 fn scan_awaiting_bounded(
     connection: &Connection,
     plan_id: TaskPlanId,
-    remaining_pending: &mut HashMap<TaskNodeId, IdempotencyKey>,
+    remaining_reserved: &mut HashMap<TaskNodeId, SelectionKind>,
     budget: &mut u64,
     selections: &mut Vec<SelectionEntry>,
     skips: &mut Vec<SkipEntry>,
@@ -927,7 +1046,8 @@ fn scan_awaiting_bounded(
             break;
         };
 
-        if let Some(request_key) = remaining_pending.remove(&node.node_id) {
+        let reserved = remaining_reserved.remove(&node.node_id);
+        if let Some(SelectionKind::AdoptPendingGateRound { request_key }) = reserved {
             selections.push(SelectionEntry {
                 node_id: node.node_id,
                 kind: SelectionKind::AdoptPendingGateRound { request_key },
@@ -940,7 +1060,9 @@ fn scan_awaiting_bounded(
                 node.node_id,
             )?;
             if unresolved.is_empty() {
-                *budget -= 1;
+                if reserved.is_none() {
+                    *budget -= 1;
+                }
                 selections.push(SelectionEntry {
                     node_id: node.node_id,
                     kind: SelectionKind::NewGateRound,
@@ -961,22 +1083,26 @@ fn scan_awaiting_bounded(
     Ok(())
 }
 
-fn resolve_remaining_pending(
+fn resolve_remaining_reserved(
     connection: &Connection,
     plan_id: TaskPlanId,
-    remaining_pending: &HashMap<TaskNodeId, IdempotencyKey>,
+    remaining_reserved: &HashMap<TaskNodeId, SelectionKind>,
     selections: &mut Vec<SelectionEntry>,
     skips: &mut Vec<SkipEntry>,
 ) -> Result<(), PlanStoreError> {
     let mut statement = connection.prepare_cached(BOUNDED_PENDING_NODE_STATE_SQL)?;
     let plan_bytes = plan_id.as_bytes().as_slice();
-    let mut adoptable: Vec<(u64, TaskNodeId, IdempotencyKey)> = Vec::new();
+    let mut adoptable: Vec<(u64, TaskNodeId, SelectionKind)> = Vec::new();
     let mut non_awaiting: Vec<(u64, TaskNodeId, PlanNodeState)> = Vec::new();
 
-    for (&node_id, &request_key) in remaining_pending {
-        let Some((state_code, declared_at_ms)) = statement
+    for (&node_id, &kind) in remaining_reserved {
+        let Some((state_code, declared_at_ms, revision)) = statement
             .query_row(params![plan_bytes, node_id.as_bytes().as_slice()], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
             })
             .optional()?
         else {
@@ -985,18 +1111,30 @@ fn resolve_remaining_pending(
         let state = decode_state(state_code)?;
         let declared_at_ms = decode_u64(declared_at_ms)?;
         if state_can_await_materialization(state) {
-            adoptable.push((declared_at_ms, node_id, request_key));
+            if kind == SelectionKind::NewGateRound {
+                let unresolved = unresolved_dependencies_for(
+                    connection,
+                    plan_id,
+                    decode_u64(revision)?,
+                    node_id,
+                )?;
+                if !unresolved.is_empty() {
+                    skips.push(SkipEntry {
+                        node_id,
+                        reason: SelectionSkipReason::DependenciesNotReady { unresolved },
+                    });
+                    continue;
+                }
+            }
+            adoptable.push((declared_at_ms, node_id, kind));
         } else {
             non_awaiting.push((declared_at_ms, node_id, state));
         }
     }
 
     adoptable.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    for (_, node_id, request_key) in adoptable {
-        selections.push(SelectionEntry {
-            node_id,
-            kind: SelectionKind::AdoptPendingGateRound { request_key },
-        });
+    for (_, node_id, kind) in adoptable {
+        selections.push(SelectionEntry { node_id, kind });
     }
 
     non_awaiting.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));

@@ -98,7 +98,7 @@ Stages A–D exited within their reviewed scopes. The [four reference packages](
 | **E** | [Compatibility and ecosystem](docs/management/stage-e-progress.md) | `IN_PROGRESS` |
 
 - The [W81 review](docs/evidence/stage-e/reviews/w81-stage-e-exit-gates.md) recorded `E0`–`E7` as complete and accepted gates 1–5 on that baseline. The maintainer has yet to sign off on Stage E exit or the long-term SABI v1.0 freeze.
-- The first cycle closed the missed dependency checks. Review continues on cross-plan materialization limits and the eight-service `W82-R5` candidate.
+- [Cross-plan window checks](docs/evidence/stage-b/b-plan-003-cross-plan-window-20261213.md) passed all three controls on a shared store. The eight-service `W82-R5` candidate remains under separate review.
 - The [proposed rolling 24-month delivery plan](docs/management/nlos-goal-delivery-plan.md) asks an external developer to build an app outside the source tree using only release artifacts and the public SDK. A non-developer would then authorize, pause and resume a task from the desktop and reopen its result.
 - The review found no `H8` production evidence. The [residual risk register](docs/management/exit-unknown-risks.md) tracks remaining limits on physical power-loss testing, cross-host scale and installer signing.
 

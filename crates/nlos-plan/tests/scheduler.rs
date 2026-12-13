@@ -293,6 +293,235 @@ impl AdmissionConsult for FlakyConsult {
     }
 }
 
+#[test]
+fn stale_reports_cannot_reenter_a_full_window_or_charge_an_adoption_twice() {
+    for reverse in [false, true] {
+        let root = Root::new("global-window");
+        let path = root.0.join("plans.sqlite3");
+        let authority = SqlitePlanAuthority::open(&path).unwrap();
+        let peer = SqlitePlanAuthority::open(&path).unwrap();
+        for key in [1, 2] {
+            authority
+                .apply_plan_revision_ungated(revision_request(None, vec![node(1, key)], key, 1_000))
+                .unwrap();
+        }
+        let mut ids = authority.list_plan_ids().unwrap();
+        if reverse {
+            ids.reverse();
+        }
+        let mut first = MaterializationScheduler::new(1);
+        let mut second = MaterializationScheduler::new(1);
+        let stale = second.select(&peer, ids[1]).unwrap();
+        let flaky = FlakyConsult::new(1);
+        let failed = first.run_pass(&authority, ids[0], &flaky, 2_000).unwrap();
+        assert_eq!((failed.selected, failed.approved), (1, 0));
+        assert_eq!(authority.inspect_materialization_seats().unwrap(), 1);
+        let blocked = second.drive(&peer, &stale, &flaky, 2_100).unwrap();
+        assert_eq!((blocked.selected, blocked.skipped), (0, 1));
+        assert_eq!(
+            peer.inspect_node_materialization_requests(ids[1], stale.selections[0].node_id)
+                .unwrap()
+                .len(),
+            0
+        );
+
+        let pending = first.select(&authority, ids[0]).unwrap();
+        first.set_window(0);
+        let adopted = first.drive(&authority, &pending, &flaky, 2_200).unwrap();
+        assert_eq!(adopted.approved, 1);
+        let unused = FlakyConsult::new(1);
+        let replay = second.drive(&peer, &pending, &unused, 2_200).unwrap();
+        assert_eq!((replay.selected, replay.approved), (0, 0));
+        assert_eq!(unused.failures_left.load(Ordering::SeqCst), 1);
+        assert_eq!(peer.inspect_materialization_seats().unwrap(), 1);
+        assert_eq!(
+            peer.inspect_node_materialization_requests(ids[0], pending.selections[0].node_id)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn fresh_turns_count_committed_requests_for_both_selectors() {
+    for bounded in [false, true] {
+        let root = Root::new("fresh-turns");
+        let path = root.0.join("plans.sqlite3");
+        let plans = SqlitePlanAuthority::open(&path).unwrap();
+        let peer = SqlitePlanAuthority::open(&path).unwrap();
+        let plan = plans
+            .apply_plan_revision_ungated(revision_request(
+                None,
+                vec![node(1, 1), node(2, 2)],
+                1,
+                1_000,
+            ))
+            .unwrap()
+            .receipt()
+            .plan_id;
+        let select = |worker: &MaterializationScheduler, db: &SqlitePlanAuthority| {
+            let held = db.inspect_materialization_seats().unwrap();
+            if bounded {
+                worker
+                    .select_bounded_with_occupancy(db, plan, held)
+                    .unwrap()
+            } else {
+                worker.select_with_occupancy(db, plan, held).unwrap()
+            }
+        };
+        // No decision log: the count must come from the actual gate write.
+        let mut worker = MaterializationScheduler::with_decision_log_capacity(1, 0);
+        let flaky = FlakyConsult::new(1);
+        let first = select(&worker, &plans);
+        let (failed, opened) = worker
+            .drive_with_new_round_count(&plans, &first, &flaky, 2_000)
+            .unwrap();
+        assert_eq!((failed.selected, failed.approved, opened), (1, 0, 1));
+        worker.set_window(2);
+        let mixed = select(&worker, &plans);
+        assert_eq!(mixed.selections.len(), 2);
+
+        let mut other = MaterializationScheduler::new(0);
+        let adoption = select(&other, &peer);
+        let (adopted, opened) = other
+            .drive_with_new_round_count(&peer, &adoption, &flaky, 2_001)
+            .unwrap();
+        assert_eq!((adopted.selected, adopted.approved, opened), (1, 1, 0));
+        let (fresh, opened) = worker
+            .drive_with_new_round_count(&plans, &mixed, &flaky, 2_002)
+            .unwrap();
+        assert_eq!(
+            (fresh.selected, fresh.approved, fresh.skipped, opened),
+            (1, 1, 1, 1)
+        );
+        assert_eq!(plans.inspect_materialization_seats().unwrap(), 2);
+    }
+}
+
+struct CancelDuringConsult<'a> {
+    peer: &'a SqlitePlanAuthority,
+    plan: TaskPlanId,
+    node: TaskNodeId,
+    at_ms: u64,
+    deny: bool,
+}
+
+impl AdmissionConsult for CancelDuringConsult<'_> {
+    type Error = Infallible;
+
+    fn consult_materialization(&self, other: u64) -> Result<AdmissionConsultOutcome, Self::Error> {
+        self.peer
+            .record_node_transition(nlos_plan::NodeTransitionRequest {
+                plan_id: self.plan,
+                node_id: self.node,
+                from_state: PlanNodeState::WaitingResource,
+                to_state: PlanNodeState::Cancelled,
+                expected_declared_revision: 1,
+                idempotency_key: IdempotencyKey::from_bytes([0x42; 16]),
+                transitioned_at_ms: self.at_ms,
+            })
+            .unwrap();
+        if self.deny {
+            DenyAll.consult_materialization(other)
+        } else {
+            Ok(FlakyConsult::new(0).consult_materialization(other).unwrap())
+        }
+    }
+}
+
+#[test]
+fn concurrent_cancellation_precedes_both_consult_verdicts_and_waits_for_its_wall_time() {
+    for (deny, at_ms) in [(true, 2_000), (false, 2_000), (true, 5_000), (false, 5_000)] {
+        let root = Root::new("cancel-during-consult");
+        let path = root.0.join("plans.sqlite3");
+        let authority = SqlitePlanAuthority::open(&path).unwrap();
+        let peer = SqlitePlanAuthority::open(&path).unwrap();
+        let plan = authority
+            .apply_plan_revision_ungated(revision_request(None, vec![node(1, 1)], 1, 1_000))
+            .unwrap()
+            .receipt()
+            .plan_id;
+        let node = node_id_of(&authority, plan, [1; 16]);
+        let consult = CancelDuringConsult {
+            peer: &peer,
+            plan,
+            node,
+            at_ms,
+            deny,
+        };
+        let mut scheduler = MaterializationScheduler::new(2);
+        let result = scheduler
+            .run_pass(&authority, plan, &consult, 2_000)
+            .unwrap();
+        assert_eq!(
+            (result.approved, result.rejected, result.window_after),
+            (0, 0, 2)
+        );
+        if at_ms > 2_000 {
+            authority.close_cancelled_materializations(2_001).unwrap();
+            assert_eq!(authority.inspect_materialization_seats().unwrap(), 1);
+            assert!(
+                authority
+                    .inspect_node_materialization_requests(plan, node)
+                    .unwrap()[0]
+                    .resolved_at_ms
+                    .is_none()
+            );
+            authority.close_cancelled_materializations(at_ms).unwrap();
+        }
+        let history = authority
+            .inspect_node_materialization_requests(plan, node)
+            .unwrap();
+        assert_eq!(history.len(), 1);
+        assert!(history[0].is_cancelled_by_plan());
+        assert_eq!(history[0].resolved_at_ms, Some(at_ms));
+        assert!(history[0].approved_voucher_id.is_none());
+        assert_eq!(authority.inspect_materialization_seats().unwrap(), 0);
+    }
+}
+
+#[test]
+fn concurrent_workers_reserve_only_the_store_window_under_pressure() {
+    let root = Root::new("workers");
+    let path = root.0.join("plans.sqlite3");
+    let authority = SqlitePlanAuthority::open(&path).unwrap();
+    let mut workers = Vec::new();
+    for key in 1..=8 {
+        let plan = authority
+            .apply_plan_revision_ungated(revision_request(None, vec![node(1, key)], key, 1_000))
+            .unwrap()
+            .receipt()
+            .plan_id;
+        let peer = SqlitePlanAuthority::open(&path).unwrap();
+        let scheduler = MaterializationScheduler::new(3);
+        let report = scheduler.select(&peer, plan).unwrap();
+        assert_eq!(report.selections.len(), 1);
+        workers.push((scheduler, peer, report));
+    }
+    let barrier = &std::sync::Barrier::new(workers.len());
+    let approvals = std::thread::scope(|scope| {
+        let handles: Vec<_> = workers
+            .into_iter()
+            .map(|(mut scheduler, peer, report)| {
+                scope.spawn(move || {
+                    barrier.wait();
+                    scheduler
+                        .drive(&peer, &report, &FlakyConsult::new(0), 2_000)
+                        .unwrap()
+                        .approved
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .sum::<u64>()
+    });
+    assert_eq!(approvals, 3);
+    assert_eq!(authority.inspect_materialization_seats().unwrap(), 3);
+}
+
 /// Global-tier selection is a pure deterministic ready-FIFO scan over
 /// durable state, bounded by the window's free seats: dependency-ready
 /// nodes in `(first_declared_at_ms, TaskNodeId)` order fill the window;

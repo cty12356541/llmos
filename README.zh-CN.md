@@ -98,7 +98,7 @@ Tauri 2 桌面（[ADR-0025](docs/management/adrs/0025-stage-d-hybrid-desktop-com
 | **E** | [兼容制度与生态规模化](docs/management/stage-e-progress.md) | `IN_PROGRESS` |
 
 - [W81 终审](docs/evidence/stage-e/reviews/w81-stage-e-exit-gates.md)记录了 `E0`–`E7` 工程包的交付，并确认当时的基线通过门禁 1–5。阶段 E 正式退出和 SABI v1.0 长期冻结均未获维护者签字。
-- **首轮工作**已修复样板依赖漏检，正复核跨计划物化席位和 `W82-R5` 八服务候选分支。
+- [同库物化窗口](docs/evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)的三组对照已通过。八服务候选 `W82-R5` 仍在单独复核。
 - [24 个月滚动交付计划草案](docs/management/nlos-goal-delivery-plan.md)提出，由外部开发者在源码树外仅用发行制品和公开 SDK 构建应用，再由非开发者通过桌面授权、暂停、恢复任务并重新打开结果。
 - 本次评审尚无 `H8` 生产现场证据。[残余风险清单](docs/management/exit-unknown-risks.md)记录了物理掉电测试、跨主机规模和安装器签名等限制。
 

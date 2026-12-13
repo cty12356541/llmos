@@ -16,9 +16,9 @@
 //! the Global tier selects ready nodes within the window
 //! ([`MaterializationScheduler::select`]), the Worker tier drives each
 //! selection through the W31-A gate — request → admission consult →
-//! resolve ([`MaterializationScheduler::drive`]). One scheduler instance
-//! owns the whole store, so the materialization window is one global
-//! bound across plans, the designed two-tier posture.
+//! resolve ([`MaterializationScheduler::drive`]). A store-wide occupancy
+//! snapshot precedes any selection. Each new gate round checks the bound
+//! again while reserving its seat. Ready plans take turns across cycles.
 //!
 //! **Consult boundary**: the Task-side consumption path
 //! (`SqliteTaskAuthority::answer_plan_materialization`) is mapped 1:1
@@ -68,7 +68,7 @@ use nlos_plan::{
     MaterializationScheduler, PlanStoreError, SchedulerPassSummary, SqlitePlanAuthority,
 };
 use nlos_task::{MaterializationAdmissionFacts, SqliteTaskAuthority, TaskStoreError};
-use nlos_types::IdempotencyKey;
+use nlos_types::{IdempotencyKey, TaskPlanId};
 use sha2::{Digest, Sha256};
 
 /// Lifecycle tuning for the daemon's materialization driver.
@@ -110,9 +110,8 @@ pub enum MaterializationDriverState {
 }
 
 /// Read-only snapshot for daemon health and supervision. The counters
-/// aggregate every plan the driver has driven; `window` and
-/// `seats_in_use` mirror the scheduler's in-memory policy state (copied
-/// out per cycle, so a restart honestly resets them).
+/// aggregate every plan the driver has driven. The window is in-memory
+/// policy; seats are read from durable rows, including after a restart.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MaterializationDriverHealth {
     pub state: MaterializationDriverState,
@@ -307,8 +306,10 @@ fn run_driver(
     lock(health).state = MaterializationDriverState::Running;
     let mut scheduler = MaterializationScheduler::new(config.window);
     let mut wall = DriverWallClock::new(clock);
+    let mut last_served = None;
     loop {
-        let next_delay = match run_cycle(plans, tasks, &mut scheduler, &mut wall) {
+        let next_delay = match run_cycle(plans, tasks, &mut scheduler, &mut wall, &mut last_served)
+        {
             Ok(outcome) => {
                 let mut current = lock(health);
                 current.state = MaterializationDriverState::Running;
@@ -401,8 +402,28 @@ fn run_cycle(
     tasks: &SqliteTaskAuthority,
     scheduler: &mut MaterializationScheduler,
     wall: &mut DriverWallClock<'_>,
+    last_served: &mut Option<TaskPlanId>,
 ) -> Result<CycleOutcome, CycleError> {
-    let plan_ids = plans.list_plan_ids().map_err(CycleError::Plan)?;
+    let mut plan_ids = plans.list_plan_ids().map_err(CycleError::Plan)?;
+    // Start after the last plan that took a fresh turn. An idle poll or
+    // adoption must not consume a waiting plan's turn. Keying by id
+    // rather than index tolerates new plans inserted between cycles.
+    if let Some(previous) = *last_served {
+        let next = plan_ids.partition_point(|id| *id <= previous);
+        plan_ids.rotate_left(next);
+    }
+    if plans
+        .has_cancelled_materializations()
+        .map_err(CycleError::Plan)?
+    {
+        let at_ms = wall.issued_ms().map_err(CycleError::Clock)?;
+        plans
+            .close_cancelled_materializations(at_ms)
+            .map_err(CycleError::Plan)?;
+    }
+    let mut occupied = plans
+        .inspect_materialization_seats()
+        .map_err(CycleError::Plan)?;
     let consult = TaskAuthorityMaterializationConsult { tasks };
     let mut outcome = CycleOutcome {
         plans: u64::try_from(plan_ids.len()).unwrap_or(u64::MAX),
@@ -414,7 +435,9 @@ fn run_cycle(
         seats_in_use: 0,
     };
     for plan_id in plan_ids {
-        let report = scheduler.select(plans, plan_id).map_err(CycleError::Plan)?;
+        let report = scheduler
+            .select_with_occupancy(plans, plan_id, occupied)
+            .map_err(CycleError::Plan)?;
         // Lazy durable issuance: only a pass that drives selections can
         // stamp durable gate-round markers, so only that pass advances the
         // clock's wall domain (an idle daemon issues no wall receipts at
@@ -425,36 +448,33 @@ fn run_cycle(
         } else {
             wall.issued_ms().map_err(CycleError::Clock)?
         };
-        let summary = scheduler
-            .drive(plans, &report, &consult, at_ms)
+        let (summary, new_rounds) = scheduler
+            .drive_with_new_round_count(plans, &report, &consult, at_ms)
             .map_err(CycleError::Plan)?;
-        // `MaterializationDriverHealth::seats_in_use` reports the seats
-        // held *after* the cycle: an empty selection list drives no durable
-        // transition so the pre-drive count still holds without a second
-        // query; a pass that drove selections re-reads the plan's
-        // post-drive seat count (capturing newly materialized window-band
-        // nodes, consult-failed pending rounds, and rejected adopted
-        // rounds).
-        let seats_after = if report.selections.is_empty() {
-            report.seats_in_use
-        } else {
-            scheduler
-                .select(plans, plan_id)
-                .map_err(CycleError::Plan)?
-                .seats_in_use
-        };
-        fold_pass(&mut outcome, seats_after, &summary);
+        if !report.selections.is_empty() {
+            if new_rounds > 0 {
+                *last_served = Some(plan_id);
+            }
+            // A failed consult keeps a pending seat; a rejected adoption
+            // releases one. Read the rows instead of inferring a delta.
+            occupied = plans
+                .inspect_materialization_seats()
+                .map_err(CycleError::Plan)?;
+        }
+        fold_pass(&mut outcome, &summary);
     }
+    outcome.seats_in_use = plans
+        .inspect_materialization_seats()
+        .map_err(CycleError::Plan)?;
     Ok(outcome)
 }
 
-fn fold_pass(outcome: &mut CycleOutcome, seats_after: u64, summary: &SchedulerPassSummary) {
+fn fold_pass(outcome: &mut CycleOutcome, summary: &SchedulerPassSummary) {
     outcome.passes = outcome.passes.saturating_add(1);
     outcome.selected = outcome.selected.saturating_add(summary.selected);
     outcome.approved = outcome.approved.saturating_add(summary.approved);
     outcome.rejected = outcome.rejected.saturating_add(summary.rejected);
     outcome.window = summary.window_after;
-    outcome.seats_in_use = outcome.seats_in_use.saturating_add(seats_after);
 }
 
 /// The production-shaped Worker-tier consult boundary: the Task

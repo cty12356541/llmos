@@ -71,7 +71,152 @@ use crate::store::{
     load_plan_node,
 };
 
+/// One SQLite snapshot across *all* plans. Drive the covering state index
+/// from the plan ids so an idle window need not scan the declared population.
+/// The partial `one_pending` index excludes completed request history.
+fn materialization_seats(connection: &Connection) -> Result<u64, PlanStoreError> {
+    let seats = connection
+        .prepare_cached(
+            "SELECT (SELECT COUNT(*) FROM plans p CROSS JOIN plan_nodes n
+                 WHERE n.plan_id = p.plan_id AND n.node_state IN (6, 7, 8, 10))
+              + (SELECT COUNT(*) FROM plan_materialization_requests r
+                 WHERE r.status = 1 AND NOT EXISTS (
+                    SELECT 1 FROM plan_nodes n WHERE n.plan_id = r.plan_id
+                    AND n.task_node_id = r.task_node_id AND n.node_state IN (6, 7, 8, 10)))",
+        )?
+        .query_row([], |row| row.get(0))?;
+    decode_u64(seats)
+}
+
+const CANCELLED_PENDING: &str = "FROM plan_materialization_requests r
+    WHERE r.status = 1 AND EXISTS (
+        SELECT 1 FROM plan_nodes n
+        WHERE n.plan_id = r.plan_id AND n.task_node_id = r.task_node_id AND n.node_state = 13
+    )";
+
+const CANCELLED_PROFILE: &str = "plan:cancelled";
+
+impl MaterializationRequestRecord {
+    /// The plan cancelled this gate round. The durable rejection layout
+    /// has only two kinds, so this fence uses the reserved `plan:cancelled`
+    /// profile, pinned revision and zero cap. It carries no capacity signal.
+    #[must_use]
+    pub fn is_cancelled_by_plan(&self) -> bool {
+        matches!(
+            &self.rejection,
+            Some(MaterializationRejection::TaskNodeCapExceeded {
+                profile_id, task_count, max_task_nodes: 0,
+            }) if profile_id == CANCELLED_PROFILE && *task_count == self.observed_declared_revision
+        )
+    }
+}
+
+fn cancel_gate_round(
+    transaction: &rusqlite::Transaction<'_>,
+    record: &mut MaterializationRequestRecord,
+    at_ms: u64,
+) -> Result<bool, PlanStoreError> {
+    // Read the immutable cancellation voucher. Residency and pin changes
+    // can subsequently overwrite the node's generic updated_at_ms.
+    let cancelled_at = transaction.query_row(
+        "SELECT transitioned_at_ms FROM plan_node_transitions
+         WHERE plan_id = ?1 AND task_node_id = ?2 AND to_state = 13
+         ORDER BY transition_seq DESC LIMIT 1",
+        params![
+            record.plan_id.as_bytes().as_slice(),
+            record.node_id.as_bytes().as_slice()
+        ],
+        |row| row.get(0),
+    )?;
+    if at_ms < record.requested_at_ms.max(decode_u64(cancelled_at)?) {
+        // Retain the seat until an issued wall reading covers both facts.
+        return Ok(false);
+    }
+    let reason = MaterializationRejection::TaskNodeCapExceeded {
+        profile_id: CANCELLED_PROFILE.to_owned(),
+        task_count: record.observed_declared_revision,
+        max_task_nodes: 0,
+    };
+    apply_rejection(transaction, record, &reason, at_ms)?;
+    Ok(true)
+}
+
 impl SqlitePlanAuthority {
+    /// Counts distinct nodes holding a window seat in this store. A
+    /// rehydrating node keeps the same seat while its gate is pending.
+    ///
+    /// # Errors
+    ///
+    /// Fails on storage failure.
+    pub fn inspect_materialization_seats(&self) -> Result<u64, PlanStoreError> {
+        let connection = self.lock()?;
+        materialization_seats(&connection)
+    }
+
+    /// A selection report can outlive the round it names. Revalidate
+    /// the pending identity before invoking the external Task consult.
+    /// Resolution rechecks cancellation under the writer transaction.
+    pub(crate) fn can_adopt_materialization(
+        &self,
+        plan_id: TaskPlanId,
+        node_id: TaskNodeId,
+        key: IdempotencyKey,
+        at_ms: u64,
+    ) -> Result<bool, PlanStoreError> {
+        let state = {
+            let connection = self.lock()?;
+            connection.prepare_cached(
+                "SELECT n.node_state FROM plan_materialization_requests r
+                 JOIN plan_nodes n USING (plan_id, task_node_id)
+                 WHERE r.status = 1 AND r.plan_id = ?1 AND r.task_node_id = ?2 AND r.idempotency_key = ?3"
+            )?.query_row(
+                params![plan_id.as_bytes().as_slice(), node_id.as_bytes().as_slice(), key.as_bytes().as_slice()],
+                |row| row.get(0),
+            ).optional()?
+        };
+        if state == Some(crate::model::encode_state(PlanNodeState::Cancelled)) {
+            self.close_cancelled_materializations(at_ms)?;
+            return Ok(false);
+        }
+        Ok(state.is_some())
+    }
+
+    /// Whether cancellation overtook any gate round. The driver only issues
+    /// a durable wall reading when there is actual reconciliation work.
+    ///
+    /// # Errors
+    ///
+    /// Fails on storage failure.
+    pub fn has_cancelled_materializations(&self) -> Result<bool, PlanStoreError> {
+        let connection = self.lock()?;
+        Ok(connection
+            .prepare_cached(&format!("SELECT EXISTS(SELECT 1 {CANCELLED_PENDING})"))?
+            .query_row([], |row| row.get(0))?)
+    }
+
+    /// Closes pending rounds on cancelled nodes, including those left by
+    /// an earlier driver. Recheck under the write transaction. Like the
+    /// revision fence, cancellation uses a reserved plan profile in the
+    /// existing rejection shape. No Task denial or window shrink occurred.
+    ///
+    /// # Errors
+    ///
+    /// Fails on storage failure or corrupt durable rows.
+    pub fn close_cancelled_materializations(&self, at_ms: u64) -> Result<(), PlanStoreError> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rows = transaction
+            .prepare(&format!("SELECT {REQUEST_COLUMNS} {CANCELLED_PENDING}"))?
+            .query_map([], raw_request_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        for row in rows {
+            let mut record = decode_request_row(row)?;
+            cancel_gate_round(&transaction, &mut record, at_ms)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// Opens one materialization gate round for a node (ADR-0013
     /// readiness half). See the [module documentation](self) for the
     /// full protocol.
@@ -90,6 +235,21 @@ impl SqlitePlanAuthority {
         &self,
         request: MaterializationRequest,
     ) -> Result<MaterializationRequestDecision, PlanStoreError> {
+        self.request_materialization_in_window(&request, None)?
+            .ok_or(PlanStoreError::CorruptRecord(
+                "unbounded gate refused a window seat",
+            ))
+    }
+
+    /// A scheduler's selection can race a second driver, a restarted
+    /// worker or a window change. Check the live bound inside the very
+    /// transaction which reserves a seat, after the replay check. A
+    /// full window permits only a rehydrating node reusing its seat.
+    pub(crate) fn request_materialization_in_window(
+        &self,
+        request: &MaterializationRequest,
+        window: Option<u64>,
+    ) -> Result<Option<MaterializationRequestDecision>, PlanStoreError> {
         let mut connection = self.lock()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
@@ -101,15 +261,23 @@ impl SqlitePlanAuthority {
                 return Err(PlanStoreError::IdempotencyConflict);
             }
             transaction.commit()?;
-            return Ok(MaterializationRequestDecision::Replayed(existing));
+            return Ok(Some(MaterializationRequestDecision::Replayed(existing)));
         }
-
         let node = load_plan_node(&transaction, request.plan_id, request.node_id)?.ok_or(
             PlanStoreError::NodeNotFound {
                 plan_id: request.plan_id,
                 node_id: request.node_id,
             },
         )?;
+        if let Some(window) = window {
+            let occupied = materialization_seats(&transaction)?;
+            if occupied > window
+                || (occupied == window && node.state != PlanNodeState::Rehydrating)
+                || window == 0
+            {
+                return Ok(None);
+            }
+        }
         if let Some(pending) =
             load_pending_request_for_node(&transaction, request.plan_id, request.node_id)?
         {
@@ -194,14 +362,15 @@ impl SqlitePlanAuthority {
             }
         }
 
-        let record = insert_pending_request(&transaction, &request, node.declared_revision)?;
+        let record = insert_pending_request(&transaction, request, node.declared_revision)?;
         transaction.commit()?;
-        Ok(MaterializationRequestDecision::Requested(record))
+        Ok(Some(MaterializationRequestDecision::Requested(record)))
     }
 
     /// Resolves one pending materialization request with the Task-side
-    /// admission verdict (ADR-0013 commit half). Readiness fences gate
-    /// the approval commit, never the closure of the round: a rejection
+    /// admission verdict (ADR-0013 commit half). A durable cancellation
+    /// takes precedence over either verdict. An earlier wall stamp leaves
+    /// the round pending for later reconciliation. Otherwise a rejection
     /// verdict always commits its typed reason (whatever the node's
     /// declared revision or dependencies look like at commit time), and
     /// an approval verdict whose declared-revision fence mismatches (the
@@ -253,6 +422,17 @@ impl SqlitePlanAuthority {
                 node_id: existing.node_id,
             },
         )?;
+
+        if node.state == PlanNodeState::Cancelled {
+            let mut record = existing;
+            if !cancel_gate_round(&transaction, &mut record, resolution.resolved_at_ms)? {
+                return Err(PlanStoreError::InvalidRequest {
+                    reason: "materialization resolution precedes cancellation",
+                });
+            }
+            transaction.commit()?;
+            return Ok(MaterializationResolutionDecision::Rejected(record));
+        }
 
         match resolution.verdict {
             MaterializationAdmissionVerdict::Approved(admission) => {
@@ -328,20 +508,7 @@ impl SqlitePlanAuthority {
                 Ok(MaterializationResolutionDecision::Approved(approval))
             }
             MaterializationAdmissionVerdict::Rejected(reason) => {
-                // A rejection is always committable: readiness facts
-                // (the declared-revision fence, dependency completion)
-                // gate the approval commit, not the closure of the
-                // round. The node stays `WAITING_*` and `one_pending`
-                // releases even when the round was fenced in flight.
-                let mut record = existing;
-                apply_rejection(
-                    &transaction,
-                    &mut record,
-                    &reason,
-                    resolution.resolved_at_ms,
-                )?;
-                transaction.commit()?;
-                Ok(MaterializationResolutionDecision::Rejected(record))
+                reject_admission(transaction, existing, &reason, resolution.resolved_at_ms)
             }
         }
     }
@@ -563,6 +730,26 @@ fn apply_approval(
     Ok(())
 }
 
+/// A Task denial always closes a live round, even across a reshape.
+/// The cancellation marker is reserved for the plan's own durable fence.
+fn reject_admission(
+    transaction: rusqlite::Transaction<'_>,
+    mut record: MaterializationRequestRecord,
+    reason: &MaterializationRejection,
+    at_ms: u64,
+) -> Result<MaterializationResolutionDecision, PlanStoreError> {
+    if matches!(reason, MaterializationRejection::TaskNodeCapExceeded { profile_id, .. }
+        if profile_id == CANCELLED_PROFILE)
+    {
+        return Err(PlanStoreError::InvalidRequest {
+            reason: "only plan cancellation can close a round as cancelled",
+        });
+    }
+    apply_rejection(&transaction, &mut record, reason, at_ms)?;
+    transaction.commit()?;
+    Ok(MaterializationResolutionDecision::Rejected(record))
+}
+
 fn apply_rejection(
     transaction: &rusqlite::Transaction<'_>,
     record: &mut MaterializationRequestRecord,
@@ -730,6 +917,10 @@ fn resolution_matches_record(
 ) -> bool {
     if resolution.resolved_at_ms != record.resolved_at_ms.unwrap_or(0) {
         return false;
+    }
+    if record.is_cancelled_by_plan() {
+        // Both original verdicts would hit the same cancellation fence.
+        return true;
     }
     match &resolution.verdict {
         MaterializationAdmissionVerdict::Approved(admission) => {

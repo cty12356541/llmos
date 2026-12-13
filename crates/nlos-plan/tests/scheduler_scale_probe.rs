@@ -665,7 +665,9 @@ fn differential_equivalence_across_complex_plan_topologies() {
     );
 
     // Band seats: 0x07, 0x08, 0x09, 0x0b, 0x0c => 5.
-    // Pending seats: 0x06, 0x0c, 0x0f, 0x11 => 4. Total seats_in_use = 9.
+    // Pending rounds: 0x06, 0x0c, 0x0f, 0x11. Rehydrating 0x0c already
+    // holds a band seat. The cancelled round still awaits reconciliation.
+    assert_eq!(authority.inspect_materialization_seats().unwrap(), 8);
     for window in [0_u64, 1, 5, 8, 9, 10, 11, 12, 13, 15, 64] {
         let scheduler = MaterializationScheduler::new(window);
         let full = scheduler.select(&authority, plan_id).expect("full select");
@@ -674,7 +676,11 @@ fn differential_equivalence_across_complex_plan_topologies() {
             .expect("bounded select");
         assert_eq!(bounded.plan_id, full.plan_id, "window={window}");
         assert_eq!(bounded.window, full.window, "window={window}");
-        assert_eq!(bounded.seats_in_use, 9, "window={window}");
+        assert_eq!(bounded.seats_in_use, 8, "window={window}");
+        if window <= 8 {
+            let expected = if window == 8 { 4 } else { 3 };
+            assert_eq!(bounded.selections.len(), expected, "window={window}");
+        }
         assert_eq!(bounded.seats_in_use, full.seats_in_use, "window={window}");
         assert_eq!(
             bounded.selections, full.selections,
@@ -703,9 +709,13 @@ fn differential_equivalence_across_complex_plan_topologies() {
     let summary = bounded_sched
         .run_pass_bounded(&authority, plan_id, &AdmitAll, 3_000)
         .expect("run_pass_bounded");
-    assert_eq!(summary.selected, 5, "3 adoptable pending + 2 new");
-    assert_eq!(summary.approved, 5);
+    assert_eq!(
+        summary.selected, 7,
+        "3 adoptions + 1 rehydration + 3 new seats"
+    );
+    assert_eq!(summary.approved, 7);
     assert_eq!(summary.rejected, 0);
+    assert_eq!(authority.inspect_materialization_seats().unwrap(), 11);
 }
 
 /// Differential equivalence on a plan with zero ready nodes (100 completed +

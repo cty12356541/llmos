@@ -130,6 +130,7 @@
   mitigation: "阶段 B 单机 100K 逻辑节点边界已钉死；W76（e77c094，workflow_dispatch Run 40868357139 13/13 全绿）已完成 Ubuntu/macOS/Windows 三平台 CI --release 五探针实测数字回填（B-SCALE-RELEASE-001 §6.1），结合阶段 C Windows 11 x86_64 --release 实盘 SQLite WAL+FULL 8-Cell 分片 10K_LOGICAL / 100K_LOGICAL 及 1->8 子进程分片扩展基准（C-BENCH-001）；2026-11-16 W82 定时 CI 暴露 Windows Regime B 失败（43649840304，准备屏障修正 862b5ca9 后于 4fc70be1 43744122670 通过但缺逐分片时序）与 Ubuntu 主作业 Regime C 4->8 吞吐倒退 0.59x/0.51x/0.41x（43744122670，独立诊断通过为 1.03x 但原长尾根因待配对遥测取证，c-bench-readiness-20261116）；2026-11-22 W82-R4-IND 在单机 macOS --release 补齐两项算法去瓶颈：C-SCHED-002（c-sched-002-indexed-select-scale-20261122，H4）不改 SCHEMA_VERSION=9 新增 plan_nodes_state_order 覆盖索引与 MaterializationScheduler::select_bounded 6 路游标零 Temp B-Tree 归并（100K 并发提速 216x-750x / 单线程 p50=163-481us 提速 518x-745x 且与 select() 100% 等价，原 select() 诊断口保留）与 B-RUNTIME-U11（b-runtime-u11-o1-purge-and-wake-storm-20261122，H4）消除 nlos-runtime-tokio 终态 wait purge O(n^2)->O(k) 与 deliver O(1) 并实测 100K 同时唤醒风暴（wake_settle=85.971ms，4 host threads，零泄漏）；残余未证域为 Linux/Windows 三平台 CI 复跑、Linux/macOS 8-Cell 分片基准、1M_LOGICAL 裸金属/WAN、100K@50% 完整细胞回收再入场及 2026-11-16 Regime B/C 反例根因，诚实维持 partial"
   evidence_refs:
     - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
+    - docs/evidence/stage-b/b-plan-003-cross-plan-window-20261213.md
     - docs/evidence/stage-b/b-task-scale-001.md
     - docs/evidence/stage-b/b-runtime-002-fiber-scale.md
     - docs/evidence/stage-b/b-plan-001-declaration-surface.md
@@ -140,7 +141,7 @@
     - docs/evidence/stage-c/reviews/w67-stage-c-exit-gates.md
     - docs/evidence/stage-b/b-runtime-u11-o1-purge-and-wake-storm-20261122.md
     - docs/evidence/stage-c/c-sched-002-indexed-select-scale-20261122.md
-  review_point: "W67 核入 Windows --release 8-Cell 100K_LOGICAL，W76 核入三平台 CI --release 五探针，2026-11-16 核入 c-bench-readiness-20261116 Windows Regime B 屏障修正与 Ubuntu Regime C 0.59x/0.51x/0.41x 反例，2026-11-22 核入 macOS C-SCHED-002 select_bounded 索引归并与 B-RUNTIME-U11 O(k) purge/100K 唤醒风暴实证；收集失败台对比 CPU/I/O 遥测、三平台 CI 复验、Linux/macOS 8-Cell 分片、1M_LOGICAL 裸金属或发布跨平台生产量级声明前必复审。DEL-CAP 优先复验多个计划共享窗口的上限，并测量驱动完整周期延迟。"
+  review_point: "2026-12-13 同库窗口回归、取消与轮转通过。仍要检验异库、非调度器写入与负载下的尾延迟。W67 核入 Windows --release 8-Cell 100K_LOGICAL，W76 核入三平台 CI --release 五探针，2026-11-16 核入 c-bench-readiness-20261116 Windows Regime B 屏障修正与 Ubuntu Regime C 0.59x/0.51x/0.41x 反例，2026-11-22 核入 macOS C-SCHED-002 select_bounded 索引归并与 B-RUNTIME-U11 O(k) purge/100K 唤醒风暴实证；收集失败台对比 CPU/I/O 遥测、三平台 CI 复验、Linux/macOS 8-Cell 分片、1M_LOGICAL 裸金属或发布跨平台生产量级声明前必复审。DEL-CAP 优先复验多个计划共享窗口的上限，并测量驱动完整周期延迟。"
 
 - id: RISK-B-08
   # 224 份为 2026-11-22 基线。2026-12-13 主线评审入账后共 225 份，阶段 E 占 31 份。实时计数见 evidence-index.yaml。
