@@ -37,7 +37,8 @@
 //! connection observes a fresh, monotone wall reading and a replayed
 //! handshake can never re-read a stale instant.
 //!
-//! Known boundary: the handshake authenticates the *connection*. Binding
+//! The verified domain and principal scope command receipt replay and
+//! reconciliation to an authenticated connection owner. Binding
 //! each command's issuer identity to the verified principal is ADR-0011
 //! decision 2 (command-level signature passthrough) and stays with that
 //! implementation slice.
@@ -49,7 +50,7 @@ use nlos_identity::{IdentityAuthority, IdentityAuthorityError};
 use nlos_ipc::handshake::HandshakeError;
 use nlos_ipc::handshake::transport::{
     AuthenticatedServeOutcome, ServerHandshakeContext, authenticated_connect,
-    authenticated_serve_one,
+    authenticated_serve_one_with_principal,
 };
 #[cfg(unix)]
 use nlos_ipc::unix::UnixListenerAdapter;
@@ -180,17 +181,17 @@ where
         .map_err(|error| HandshakeError::Identity(IdentityAuthorityError::Clock(error)))?
         .reading()
         .as_u64();
-    authenticated_serve_one(
+    authenticated_serve_one_with_principal(
         listener,
         config,
         identity,
         handshake.nonces(),
         handshake.binding(),
         peer_gate,
-        |validated| async move {
+        |verified, validated| async move {
             Ok(OutboundResponse::Typed(ExchangeResponse {
                 envelope: Some(serve_validated(
-                    control,
+                    &control.for_connection(verified),
                     clock,
                     now_monotonic_ns,
                     validated.envelope(),
@@ -363,17 +364,17 @@ where
         .map_err(|error| HandshakeError::Identity(IdentityAuthorityError::Clock(error)))?
         .reading()
         .as_u64();
-    authenticated_serve_one(
+    authenticated_serve_one_with_principal(
         listener,
         config,
         identity,
         handshake.nonces(),
         handshake.binding(),
         peer_gate,
-        |validated| async move {
+        |verified, validated| async move {
             Ok(OutboundResponse::Typed(ExchangeResponse {
                 envelope: Some(serve_validated_with_channel(
-                    control,
+                    &control.for_connection(verified),
                     channel,
                     clock,
                     now_monotonic_ns,

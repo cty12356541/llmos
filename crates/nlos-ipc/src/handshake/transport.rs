@@ -204,16 +204,14 @@ where
     F: Future<Output = Result<OutboundResponse, IpcError>>,
     N: FnMut() -> [u8; HANDSHAKE_NONCE_BYTES],
 {
-    let (stream, peer) = listener.accept(config).await.map_err(transport_failure)?;
-    authenticated_exchange(
-        stream,
-        peer,
+    authenticated_serve_one_with_principal(
+        listener,
         config,
         identity,
         nonces,
         endpoint_binding,
         authorizer,
-        handler,
+        |_, request| handler(request),
         next_nonce,
         verified_at_ms,
     )
@@ -259,6 +257,46 @@ where
     F: Future<Output = Result<OutboundResponse, IpcError>>,
     N: FnMut() -> [u8; HANDSHAKE_NONCE_BYTES],
 {
+    authenticated_serve_one_with_principal(
+        listener,
+        config,
+        identity,
+        nonces,
+        endpoint_binding,
+        authorizer,
+        |_, request| handler(request),
+        next_nonce,
+        verified_at_ms,
+    )
+    .await
+}
+
+/// Like [`authenticated_serve_one`], passing the verified connection identity
+/// to the handler before dispatch, as [`authenticated_serve_connection`] does.
+/// The identity authenticates the connection, not an individual command.
+///
+/// # Errors
+///
+/// Same handshake, authorization and transport failures as [`authenticated_serve_one`].
+#[allow(clippy::too_many_arguments)]
+pub async fn authenticated_serve_one_with_principal<A, H, F, N>(
+    #[cfg(unix)] listener: &UnixListenerAdapter,
+    #[cfg(windows)] listener: &mut NamedPipeListenerAdapter,
+    config: TransportConfig,
+    identity: &IdentityAuthority,
+    nonces: &HandshakeNonceRegistry,
+    endpoint_binding: &[u8],
+    authorizer: &A,
+    handler: H,
+    next_nonce: N,
+    verified_at_ms: u64,
+) -> Result<AuthenticatedServeOutcome, HandshakeError>
+where
+    A: PeerAuthorizer,
+    H: FnOnce(VerifiedPrincipalHandshake, ValidatedExchangeRequest) -> F,
+    F: Future<Output = Result<OutboundResponse, IpcError>>,
+    N: FnMut() -> [u8; HANDSHAKE_NONCE_BYTES],
+{
     let (stream, peer) = listener.accept(config).await.map_err(transport_failure)?;
     authenticated_exchange(
         stream,
@@ -296,7 +334,7 @@ async fn authenticated_exchange<S, A, H, F, N>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
     A: PeerAuthorizer,
-    H: FnOnce(ValidatedExchangeRequest) -> F,
+    H: FnOnce(VerifiedPrincipalHandshake, ValidatedExchangeRequest) -> F,
     F: Future<Output = Result<OutboundResponse, IpcError>>,
     N: FnMut() -> [u8; HANDSHAKE_NONCE_BYTES],
 {
@@ -323,7 +361,10 @@ where
         verified_at_ms,
     )?;
 
-    let served = serve_one(framed.into_inner(), config, peer, authorizer, handler).await;
+    let served = serve_one(framed.into_inner(), config, peer, authorizer, |request| {
+        handler(verified, request)
+    })
+    .await;
     Ok(AuthenticatedServeOutcome { verified, served })
 }
 

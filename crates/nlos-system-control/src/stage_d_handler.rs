@@ -3,9 +3,9 @@
 
 use nlos_schema::sabi;
 use nlos_schema::sabi::v1::{
-    ControlCommandLifecycleState, ControlScope, Envelope, PlanNodeLifecycleState, ReceiptReference,
-    RetryDirective, SabiErrorCode, SabiFailure, SabiRequestContext, SettingsDomainKind,
-    SystemControlView, TaskUndoClass,
+    ControlScope, Envelope, PlanNodeLifecycleState, ReceiptReference, RetryDirective,
+    SabiErrorCode, SabiFailure, SabiRequestContext, SettingsDomainKind, SystemControlView,
+    TaskUndoClass,
 };
 use nlos_schema::{
     CompatibilityError, MAX_DESKTOP_WATERMARK_EVENT_LIMIT, MAX_SYSTEM_CONTROL_ENUM_LIMIT,
@@ -15,7 +15,9 @@ use nlos_schema::{
 use nlos_types::ReceiptId;
 
 use crate::cell_inspector::ProcessMigrationControlRequest;
-use crate::desktop_enum::{ControlCommandStatusRecord, DesktopMutationRequest};
+use crate::desktop_enum::{
+    CommandOwner, CommandStatusLedger, DesktopMutationRequest, ledger_unavailable,
+};
 use crate::{
     RecoveryHealthSource, RecoverySystemControl, SystemControlAuthorizer, SystemControlError,
     fixed16, response_envelope,
@@ -48,41 +50,44 @@ where
     H: RecoveryHealthSource,
     A: SystemControlAuthorizer,
 {
-    /// Records the terminal outcome of a validated `ControlCommand` in the
-    /// optional [`crate::desktop_enum::CommandStatusLedger`] (`[CTRL-RECOVERY-001]`).
-    pub(crate) fn record_command_outcome(
+    pub(crate) fn command_owner(
         &self,
-        command: &sabi::v1::ControlCommand,
-        outcome: &Result<ReceiptId, SystemControlError>,
-    ) {
-        let Some(ledger) = self.command_ledger else {
-            return;
-        };
-        let Ok(control_command_id) = fixed16(&command.control_command_id) else {
-            return;
-        };
-        let Ok(target_id) = fixed16(&command.target_id) else {
-            return;
-        };
-        let scope = ControlScope::try_from(command.scope).unwrap_or(ControlScope::Operation);
-        match outcome {
-            Ok(receipt_id) => ledger.record(ControlCommandStatusRecord {
-                control_command_id,
-                state: ControlCommandLifecycleState::Completed,
-                scope,
-                target_id,
-                receipt_id: Some(receipt_id.into_bytes()),
-                failure: None,
-            }),
-            Err(error) => ledger.record(ControlCommandStatusRecord {
-                control_command_id,
-                state: ControlCommandLifecycleState::Rejected,
-                scope,
-                target_id,
-                receipt_id: None,
-                failure: Some(error.to_sabi_failure()),
-            }),
+        context: &SabiRequestContext,
+    ) -> Result<CommandOwner, SystemControlError> {
+        Ok(CommandOwner {
+            connection: self.verified_owner,
+            caller: context
+                .caller
+                .clone()
+                .ok_or(nlos_schema::CommonSemanticsError::MissingCallerIdentity)?,
+        })
+    }
+
+    // A surface that caches receipt IDs must not be reachable through
+    // another ledger, including a fresh handler without explicit wiring.
+    pub(crate) fn shared_command_ledger(
+        &self,
+    ) -> Result<Option<&CommandStatusLedger>, SystemControlError> {
+        let mut shared = self.command_ledger;
+        for ledger in [
+            self.operation_executor
+                .and_then(|executor| executor.command_status_ledger()),
+            self.application_executor
+                .and_then(|executor| executor.command_status_ledger()),
+            self.desktop_mutation_executor
+                .and_then(|executor| executor.command_status_ledger()),
+            self.reconciliation_source
+                .and_then(|source| source.command_status_ledger()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if shared.is_some_and(|active| !std::ptr::eq(ledger, active)) {
+                return Err(ledger_unavailable());
+            }
+            shared = Some(ledger);
         }
+        Ok(shared)
     }
 
     /// Dispatches Stage D (`SystemControlView` `9..=31`) read/enumeration views.
@@ -841,19 +846,10 @@ where
             }
             SystemControlView::ControlCommandStatus => {
                 let control_command_id = fixed16(&payload.target_id)?;
-                let found = if let Some(ledger) = self.command_ledger
-                    && let Some(record) = ledger.lookup(control_command_id)
-                {
-                    Some(record)
-                } else if let Some(source) = self.reconciliation_source {
-                    source
-                        .query_command_status(control_command_id)
-                        .map_err(SystemControlError::LayerInspection)?
-                } else if self.command_ledger.is_some() {
-                    None
-                } else {
-                    return Err(SystemControlError::LayerInspectionUnwired);
-                };
+                let ledger = self
+                    .shared_command_ledger()?
+                    .ok_or(SystemControlError::LayerInspectionUnwired)?;
+                let found = ledger.lookup_for(control_command_id, &self.command_owner(context)?)?;
                 let Some(record) = found else {
                     return Err(SystemControlError::LayerInspection(SabiFailure {
                         code: SabiErrorCode::NotFound.into(),

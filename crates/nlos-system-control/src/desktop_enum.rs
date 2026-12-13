@@ -564,6 +564,11 @@ pub struct DesktopMutationRequest {
 
 /// Pluggable write/CAS seam for `IPC-D5..D8` additive mutations.
 pub trait DesktopDomainMutationExecutor: Send + Sync {
+    /// Shared owner-aware ledger, if this endpoint retains command IDs.
+    fn command_status_ledger(&self) -> Option<&CommandStatusLedger> {
+        None
+    }
+
     fn purge_topic(&self, request: DesktopMutationRequest) -> Result<ReceiptId, SabiFailure>;
 
     fn update_settings_domain(
@@ -598,6 +603,11 @@ pub trait DesktopDomainMutationExecutor: Send + Sync {
 
 /// Pluggable blast-radius dry-run & command reconciliation seam (`IPC-D8`).
 pub trait ControlReconciliationSource: Send + Sync {
+    /// Shared owner-aware ledger, if this endpoint retains command IDs.
+    fn command_status_ledger(&self) -> Option<&CommandStatusLedger> {
+        None
+    }
+
     fn preview_blast_radius(
         &self,
         target_scope: ControlScope,
@@ -607,44 +617,17 @@ pub trait ControlReconciliationSource: Send + Sync {
         limit: usize,
     ) -> Result<ControlBlastRadiusPreviewResult, SabiFailure>;
 
+    /// Trusted local diagnostic view. SABI cannot use this unscoped result
+    /// as proof of command ownership.
     fn query_command_status(
         &self,
         control_command_id: [u8; 16],
     ) -> Result<Option<ControlCommandStatusRecord>, SabiFailure>;
 }
 
-/// Bounded in-memory idempotent command status ledger (`[CTRL-RECOVERY-001]`).
-#[derive(Default)]
-pub struct CommandStatusLedger {
-    records: Mutex<BTreeMap<[u8; 16], ControlCommandStatusRecord>>,
-}
-
-impl CommandStatusLedger {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn record(&self, status: ControlCommandStatusRecord) {
-        if let Ok(mut guard) = self.records.lock() {
-            if guard.len() >= MAX_COMMAND_STATUS_LEDGER_ENTRIES
-                && !guard.contains_key(&status.control_command_id)
-                && let Some(oldest_key) = guard.keys().next().copied()
-            {
-                guard.remove(&oldest_key);
-            }
-            guard.insert(status.control_command_id, status);
-        }
-    }
-
-    #[must_use]
-    pub fn lookup(&self, control_command_id: [u8; 16]) -> Option<ControlCommandStatusRecord> {
-        self.records
-            .lock()
-            .ok()
-            .and_then(|guard| guard.get(&control_command_id).cloned())
-    }
-}
+mod command_status;
+pub use command_status::CommandStatusLedger;
+pub(crate) use command_status::{CommandOwner, ledger_unavailable};
 
 /// Canonical preview action codes for `PreviewControlBlastRadius` (`IPC-D8`).
 pub mod preview_action {
@@ -1575,6 +1558,10 @@ impl DesktopEnumerationSource for InMemoryDesktopControlSurface {
 }
 
 impl DesktopDomainMutationExecutor for InMemoryDesktopControlSurface {
+    fn command_status_ledger(&self) -> Option<&CommandStatusLedger> {
+        Some(self.command_ledger())
+    }
+
     fn purge_topic(&self, request: DesktopMutationRequest) -> Result<ReceiptId, SabiFailure> {
         let mut guard = self
             .state
@@ -1823,6 +1810,10 @@ impl DesktopDomainMutationExecutor for InMemoryDesktopControlSurface {
 }
 
 impl ControlReconciliationSource for InMemoryDesktopControlSurface {
+    fn command_status_ledger(&self) -> Option<&CommandStatusLedger> {
+        Some(self.command_ledger())
+    }
+
     fn preview_blast_radius(
         &self,
         target_scope: ControlScope,
@@ -2180,6 +2171,10 @@ impl InMemoryDesktopControlSurface {
 }
 
 impl OperationCommandExecutor for InMemoryDesktopControlSurface {
+    fn command_status_ledger(&self) -> Option<&CommandStatusLedger> {
+        Some(self.command_ledger())
+    }
+
     fn pause_operation(&self, request: OperationControlRequest) -> Result<ReceiptId, SabiFailure> {
         self.execute_op_arm(b"llmos/surface-pause/v1\0", &request, &[])
     }
@@ -2217,6 +2212,10 @@ impl OperationCommandExecutor for InMemoryDesktopControlSurface {
 }
 
 impl ApplicationCommandExecutor for InMemoryDesktopControlSurface {
+    fn command_status_ledger(&self) -> Option<&CommandStatusLedger> {
+        Some(self.command_ledger())
+    }
+
     fn disable_application(
         &self,
         request: ApplicationControlRequest,

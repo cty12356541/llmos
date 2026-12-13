@@ -111,6 +111,7 @@
   mitigation: "GUI 严格通过 ADR-0011 认证 IPC 单一控制脊柱与显式 ControlScope 通信（108 项 Tauri 句柄零旁路），四入口 receipt_hex 字节级对等（D-IPC-001）、WCAG 2.2 AA 与 zh-CN/en-US 双语零行话一致性（D-A11Y-I18N-001）及五阶段工作站 E2E 战役（D-GUI-CAMPAIGN-001）均已落库；换壳成本严格受限于前端视图层"
   evidence_refs:
     - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
+    - docs/evidence/stage-d/d-ipc-002-command-ownership-20261213.md
     - docs/evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md
     - docs/evidence/stage-b/poc-0001-tokio-fiber-runtime.md
     - docs/evidence/stage-b/b-sandbox-001-isolation-comparison.md
@@ -121,7 +122,7 @@
     - docs/evidence/stage-d/d-gui-campaign-001-cross-platform-workstation-campaign.md
     - docs/evidence/stage-d/d-road-001-non-developer-multi-app-e2e-gate.md
     - docs/evidence/stage-d/reviews/w74-stage-d-exit-gates.md
-  review_point: "W73/W74 已完成工作站 GUI 战役（闭合 U-3）、ROAD-D-001 非开发者多应用 E2E 门禁与阶段 D 独立退出评审；desktop 引入新重依赖或发布 OS 原生签名安装包前须过 README §7 选型门。DEL-UX 已核对两条路径并限制为预览。接入新建任务后仍须核对真实派发与同一任务回执。"
+  review_point: "W73/W74 已完成工作站 GUI 战役（闭合 U-3）、ROAD-D-001 非开发者多应用 E2E 门禁与阶段 D 独立退出评审；desktop 引入新重依赖或发布 OS 原生签名安装包前须过 README §7 选型门。DEL-UX 已核对两条路径并限制为预览。接入新建任务后仍须核对真实派发与同一任务回执。已有控制命令验证了进程内回执归属，仍需限定淘汰标识开销并验证重启恢复。"
 
 - id: RISK-B-07
   category: scale-impersonation

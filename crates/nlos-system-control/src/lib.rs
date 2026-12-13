@@ -268,6 +268,11 @@ pub struct OperationControlRequest {
 /// mirroring the unwired inspector stubs. `Send + Sync` is part of the
 /// contract: handlers are held across async IPC service loops.
 pub trait OperationCommandExecutor: Send + Sync {
+    /// Shared owner-aware ledger, if this executor retains control IDs.
+    fn command_status_ledger(&self) -> Option<&desktop_enum::CommandStatusLedger> {
+        None
+    }
+
     /// Pauses the operational target under the explicit CAS expectation.
     ///
     /// # Errors
@@ -399,6 +404,11 @@ pub struct ApplicationControlRequest {
 /// operation executor stub. `Send + Sync` is part of the contract: handlers
 /// are held across async IPC service loops.
 pub trait ApplicationCommandExecutor: Send + Sync {
+    /// Shared owner-aware ledger, if this executor retains control IDs.
+    fn command_status_ledger(&self) -> Option<&desktop_enum::CommandStatusLedger> {
+        None
+    }
+
     /// Disables the installed application under the package identity and
     /// explicit installation-generation CAS expectation. Disable has no
     /// activity gate: the `installed → disabled` transition is reversible
@@ -1098,6 +1108,7 @@ pub struct RecoverySystemControl<'a, H, A> {
     pub(crate) desktop_mutation_executor:
         Option<&'a dyn desktop_enum::DesktopDomainMutationExecutor>,
     pub(crate) reconciliation_source: Option<&'a dyn desktop_enum::ControlReconciliationSource>,
+    verified_owner: Option<(nlos_types::ControlDomainId, PrincipalId)>,
     pub(crate) command_ledger: Option<&'a desktop_enum::CommandStatusLedger>,
     pub(crate) cell_topology_inspector: Option<&'a dyn cell_inspector::CellTopologyInspector>,
     pub(crate) cell_lease_inspector: Option<&'a dyn cell_inspector::CellLeaseInspector>,
@@ -1123,6 +1134,7 @@ where
             desktop_enum_source: None,
             desktop_mutation_executor: None,
             reconciliation_source: None,
+            verified_owner: None,
             command_ledger: None,
             cell_topology_inspector: None,
             cell_lease_inspector: None,
@@ -1207,8 +1219,8 @@ where
         self
     }
 
-    /// Wires the Stage D (`IPC-D8`) blast-radius dry-run and command status
-    /// reconciliation source.
+    /// Wires the Stage D (`IPC-D8`) blast-radius dry-run and any shared
+    /// command ledger. Unscoped status reads cannot prove SABI ownership.
     #[must_use]
     pub const fn with_reconciliation_source(
         mut self,
@@ -1218,8 +1230,10 @@ where
         self
     }
 
-    /// Wires the Stage D (`IPC-D8`, `[CTRL-RECOVERY-001]`) bounded command
-    /// status ledger recording completed and rejected `ControlCommand` outcomes.
+    /// Wires one process-local [`desktop_enum::CommandStatusLedger`] for
+    /// submissions and authorized command status reads. Mounted surfaces
+    /// retaining command IDs must share this instance. Without a ledger the
+    /// original executor owns all replay semantics and status is unavailable.
     #[must_use]
     pub const fn with_command_status_ledger(
         mut self,
@@ -1247,6 +1261,16 @@ where
     ) -> Self {
         self.cell_lease_inspector = Some(inspector);
         self
+    }
+
+    // Per-request view, never persisted on a listener or shared between
+    // connections. An authenticated owner cannot be claimed over plain IPC.
+    #[cfg(feature = "cli")]
+    fn for_connection(&self, verified: nlos_ipc::handshake::VerifiedPrincipalHandshake) -> Self {
+        Self {
+            verified_owner: Some((verified.control_domain_id(), verified.principal_id())),
+            ..*self
+        }
     }
 
     /// Handles one validated-envelope-shaped request without introducing a
@@ -1931,7 +1955,7 @@ where
         self.authorizer
             .authorize_submit(context, command)
             .map_err(SystemControlError::AuthorizationDenied)?;
-        let execution_result: Result<ReceiptId, SystemControlError> = (|| match command.command {
+        let execute = || match command.command {
             Some(sabi::v1::control_command::Command::AcknowledgeArtifactRecoveryAlert(_)) => {
                 Ok(self
                     .tasks
@@ -2082,9 +2106,12 @@ where
                 | sabi::v1::control_command::Command::OverrideEffectUnknownOperation(_),
             ) => self.execute_stage_d_submit_arm(command, caller, context, now_wall_ms),
             None => Err(CompatibilityError::MissingSystemControlCommand.into()),
-        })();
-        self.record_command_outcome(command, &execution_result);
-        let receipt_id = execution_result?;
+        };
+        let receipt_id = if let Some(ledger) = self.shared_command_ledger()? {
+            ledger.execute(self.command_owner(context)?, &payload, context, execute)?
+        } else {
+            execute()?
+        };
         let receipt = ReceiptReference {
             receipt_id: receipt_id.into_bytes().to_vec(),
         };

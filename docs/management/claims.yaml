@@ -1987,12 +1987,16 @@
     - desktop/src-tauri/tests/ipc_enum_symmetry_side.rs
     - desktop/src-tauri/tests/control_center_settings_cas_side.rs
     - desktop/src-tauri/tests/d_road_001_non_dev_multi_app_e2e.rs
+    - crates/nlos-system-control/tests/command_reconciliation.rs
+    - crates/nlos-system-control/tests/daemon_session_mux.rs
   evidence_refs:
+    - docs/evidence/stage-d/d-ipc-002-command-ownership-20261213.md
     - docs/evidence/stage-d/d-ipc-001-twelve-domain-enum-and-symmetry.md
     - docs/evidence/stage-d/d-control-settings-001-twelve-domain-tree-and-settings-cas.md
     - docs/evidence/stage-d/reviews/w74-stage-d-exit-gates.md
   assurance: H4
   limitations:
+    - "[2026-12-13] 四入口以相同初态分别执行后对照回执。认证连接的原主体可重连同一守护进程查询。进程内最多保留 512 条明细，淘汰标识随运行累积，重启不保留。未接入共享记录的执行器另验。"
     - "已实证 12 域有界游标枚举（limit<=64 O(visible_rows) 懒拉取）与显式 ControlScope 受控写入在 TRUSTED_GUI / NL_SHELL / CLI / STRUCTURED_API 四入口 receipt_hex 字节级对等，并硬锁 5+1 法定不可篡改禁区（0x1F 零写、IRREVERSIBLE 零撤销、已完成/运行中 TaskNode 禁改、TaskAttempt 禁手工标 commit、EFFECT_UNKNOWN 禁盲重试、QUARANTINED 租约禁本地 TTL 解锁）；阶段 E 应用商店跨组织治理未纳入"
   source: "stage-d-progress.md §D.1.1 UI-PARITY-001 + ADR-0025（W69-W74，base 40f9967a）：PARTIAL_PASS"
 
@@ -2022,11 +2026,15 @@
     - desktop/src/ipc.ts
   test_refs:
     - desktop/src-tauri/tests/ipc_enum_symmetry_side.rs
+    - crates/nlos-system-control/tests/command_reconciliation.rs
+    - crates/nlos-system-control/tests/daemon_session_mux.rs
   evidence_refs:
+    - docs/evidence/stage-d/d-ipc-002-command-ownership-20261213.md
     - docs/evidence/stage-d/d-ipc-001-twelve-domain-enum-and-symmetry.md
     - docs/evidence/stage-d/reviews/w74-stage-d-exit-gates.md
   assurance: H4
   limitations:
+    - "[2026-12-13] 四入口以相同初态分别执行后对照回执。认证连接的原主体可重连同一守护进程查询。进程内最多保留 512 条明细，淘汰标识随运行累积，重启不保留。未接入共享记录的执行器另验。"
     - "已实证 IPC-D1..D8 12 域 limit<=64 游标枚举、可插拔 CellTopologyInspector/CellLeaseInspector、存量 Tauri 显控断头路闭合、显式 ControlScope、PreviewControlBlastRadius、ControlCommandId 对账恢复与 PollDesktopWatermarkEvents 单调水位流；跨组织联邦目录枚举留归阶段 E"
   source: "stage-d-progress.md §D.3.1 D-IPC-ENUM（W69-W74，base 40f9967a）：PARTIAL_PASS"
 

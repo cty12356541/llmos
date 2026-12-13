@@ -2091,8 +2091,8 @@ pub async fn serve_plain_endpoint(
 /// registration made between two exchanges is observed by the next round's
 /// kill arm), `monotonic_now_ns()` is re-read for the deadline freshness
 /// gate, and no per-connection state can go stale. `authenticated` carries
-/// the connection's verified principal for the wait face's mutation
-/// idempotency binding (`None` on the plain endpoint's local trust domain).
+/// the connection's verified principal for wait mutations and
+/// command receipt ownership (`None` on the plain endpoint's local trust domain).
 fn round_response(
     daemon: &SystemControlDaemon,
     authenticated: Option<VerifiedPrincipalHandshake>,
@@ -2120,6 +2120,10 @@ fn round_response(
     .with_command_status_ledger(daemon.desktop_surface.command_ledger())
     .with_cell_topology_inspector(daemon.cell_inspector.as_ref())
     .with_cell_lease_inspector(daemon.cell_inspector.as_ref());
+    let control = match authenticated {
+        Some(verified) => control.for_connection(verified),
+        None => control,
+    };
     let channel =
         ChannelControlService::new(daemon.channel.as_ref(), AllowAllChannelControlAuthorizer);
     let wait = match authenticated {

@@ -1180,6 +1180,12 @@
   scope: "macOS 桌面组件、本机认证读和模拟宿主的入口复验。预览明确未提交，隔离锁定、换人和旧连接。未接入任务创建。"
   assurance: H4
   date: "2026-12-13"
+- id: d-ipc-002-command-ownership-20261213
+  path: docs/evidence/stage-d/d-ipc-002-command-ownership-20261213.md
+  title: "D-IPC-002 控制命令回执归属与客户端断线恢复"
+  scope: "同一进程内的控制服务按主体、调用方与命令内容核对回执。认证客户端未读回复就断开后可重连查询。四入口独立初态回执对等，未验证重启恢复。"
+  assurance: H4
+  date: "2026-12-13"
 - id: e-trial-001-llm-http-driver
   path: docs/evidence/stage-e/e-trial-001-llm-http-driver.md
   title: "E-TRIAL-001: Bounded Local HTTP/1.1 KeyPool LLM Driver Plane, 5D Token Budget Enforcement Shim, and NL Intent Guardrail Evidence (W77-PRE-B / W77-PRE-D / W77-PRE-INT)"

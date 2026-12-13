@@ -909,6 +909,13 @@ impl SymmetryHarness {
     }
 
     fn dispatch_structured_api(&self, command: &ControlCommand) -> String {
+        receipt_to_hex(&self.structured_receipt(command))
+    }
+
+    fn structured_receipt(
+        &self,
+        command: &ControlCommand,
+    ) -> nlos_system_control::control::ControlReceipt {
         let policy = CapabilityPolicy;
         let control = RecoverySystemControl::new(self.tasks.as_ref(), &self.health, &policy)
             .with_task_node_source(self.surface.as_ref())
@@ -934,7 +941,7 @@ impl SymmetryHarness {
                 .as_u64(),
         )
         .unwrap_or(i64::MAX);
-        let receipt = dispatch_in_process_with_services(
+        dispatch_in_process_with_services(
             &control,
             command,
             10,
@@ -945,8 +952,7 @@ impl SymmetryHarness {
             Some(self.surface.as_ref()),
             Some(self.surface.as_ref()),
         )
-        .expect("structured api dispatch");
-        receipt_to_hex(&receipt)
+        .expect("structured api dispatch")
     }
 
     async fn dispatch_nl_shell(&self, nl_utterance: &str) -> String {
@@ -1783,7 +1789,12 @@ async fn blast_radius_preview_and_idempotent_command_status_reconciliation() {
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn five_statutory_non_tamperable_locks_rejected_with_four_entry_byte_parity() {
+    // Each entry must independently reach the same statutory decision.
+    // A replay cached by the GUI cannot stand in for another entry's check.
     let h = SymmetryHarness::spawn("locks5");
+    let h_nl = SymmetryHarness::spawn("locks-nl");
+    let h_cli = SymmetryHarness::spawn("locks-cli");
+    let h_api = SymmetryHarness::spawn("locks-api");
 
     // Lock #1: `MutateSearchCandidate` on `0x1F` search candidate token
     let cand_id = [0xAA; 16];
@@ -1806,12 +1817,12 @@ async fn five_statutory_non_tamperable_locks_rejected_with_four_entry_byte_parit
         &gui_l1.outcome,
         OutcomeDto::Failure { code, .. } if code == "SABI_ERROR_CODE_RIGHTS"
     ));
-    let nl_l1 = h
+    let nl_l1 = h_nl
         .dispatch_nl_shell(&format!(
             "mutate search candidate {cand_hex} {scope_hex} expecting 1"
         ))
         .await;
-    let cli_l1 = h
+    let cli_l1 = h_cli
         .dispatch_cli_subprocess(&[
             "mutate-search-candidate",
             &cand_hex,
@@ -1821,7 +1832,7 @@ async fn five_statutory_non_tamperable_locks_rejected_with_four_entry_byte_parit
             "natural-language mutate search candidate probe",
         ])
         .await;
-    let api_l1 = h.dispatch_structured_api(&ControlCommand::MutateSearchCandidate {
+    let api_l1 = h_api.dispatch_structured_api(&ControlCommand::MutateSearchCandidate {
         control_command_id: cand_id,
         candidate_id: cand_id,
         scope_id: [0x5A; 32],
@@ -1853,12 +1864,12 @@ async fn five_statutory_non_tamperable_locks_rejected_with_four_entry_byte_parit
         &gui_l2.outcome,
         OutcomeDto::Failure { code, .. } if code == "SABI_ERROR_CODE_STATE"
     ));
-    let nl_l2 = h
+    let nl_l2 = h_nl
         .dispatch_nl_shell(&format!(
             "undo receipt task {irr_hex} irreversible expecting 3"
         ))
         .await;
-    let cli_l2 = h
+    let cli_l2 = h_cli
         .dispatch_cli_subprocess(&[
             "undo-receipt",
             &irr_hex,
@@ -1869,7 +1880,7 @@ async fn five_statutory_non_tamperable_locks_rejected_with_four_entry_byte_parit
             "natural-language undo receipt",
         ])
         .await;
-    let api_l2 = h.dispatch_structured_api(&ControlCommand::UndoReceipt {
+    let api_l2 = h_api.dispatch_structured_api(&ControlCommand::UndoReceipt {
         control_command_id: irr_id,
         scope: nlos_schema::sabi::v1::ControlScope::Task,
         target_id: irr_id,
@@ -1906,12 +1917,12 @@ async fn five_statutory_non_tamperable_locks_rejected_with_four_entry_byte_parit
             &gui_l3.outcome,
             OutcomeDto::Failure { code, .. } if code == "SABI_ERROR_CODE_STATE"
         ));
-        let nl_l3 = h
+        let nl_l3 = h_nl
             .dispatch_nl_shell(&format!(
                 "mutate node topology {plan_hex} {node_hex} {state_str} expecting 4"
             ))
             .await;
-        let cli_l3 = h
+        let cli_l3 = h_cli
             .dispatch_cli_subprocess(&[
                 "mutate-task-node-topology",
                 &node_hex,
@@ -1922,7 +1933,7 @@ async fn five_statutory_non_tamperable_locks_rejected_with_four_entry_byte_parit
                 "natural-language mutate node topology probe",
             ])
             .await;
-        let api_l3 = h.dispatch_structured_api(&ControlCommand::MutateTaskNodeTopology {
+        let api_l3 = h_api.dispatch_structured_api(&ControlCommand::MutateTaskNodeTopology {
             control_command_id: node_id,
             plan_id: [0x11; 16],
             node_id,
@@ -1953,12 +1964,12 @@ async fn five_statutory_non_tamperable_locks_rejected_with_four_entry_byte_parit
         &gui_l4.outcome,
         OutcomeDto::Failure { code, .. } if code == "SABI_ERROR_CODE_RIGHTS"
     ));
-    let nl_l4 = h
+    let nl_l4 = h_nl
         .dispatch_nl_shell(&format!(
             "override attempt commit {attempt_hex} expecting 3"
         ))
         .await;
-    let cli_l4 = h
+    let cli_l4 = h_cli
         .dispatch_cli_subprocess(&[
             "override-task-attempt-commit",
             &attempt_hex,
@@ -1967,7 +1978,7 @@ async fn five_statutory_non_tamperable_locks_rejected_with_four_entry_byte_parit
             "natural-language override attempt commit probe",
         ])
         .await;
-    let api_l4 = h.dispatch_structured_api(&ControlCommand::OverrideTaskAttemptCommit {
+    let api_l4 = h_api.dispatch_structured_api(&ControlCommand::OverrideTaskAttemptCommit {
         control_command_id: attempt_id,
         attempt_id,
         expected_generation_or_revision: 3,
@@ -2000,12 +2011,12 @@ async fn five_statutory_non_tamperable_locks_rejected_with_four_entry_byte_parit
             &gui_l5.outcome,
             OutcomeDto::Failure { code, .. } if code == "SABI_ERROR_CODE_STATE"
         ));
-        let nl_l5 = h
+        let nl_l5 = h_nl
             .dispatch_nl_shell(&format!(
                 "override unknown operation {op_hex} as {nl_tok} expecting 2"
             ))
             .await;
-        let cli_l5 = h
+        let cli_l5 = h_cli
             .dispatch_cli_subprocess(&[
                 "override-effect-unknown-operation",
                 &op_hex,
@@ -2015,13 +2026,14 @@ async fn five_statutory_non_tamperable_locks_rejected_with_four_entry_byte_parit
                 "natural-language override unknown operation probe",
             ])
             .await;
-        let api_l5 = h.dispatch_structured_api(&ControlCommand::OverrideEffectUnknownOperation {
-            control_command_id: op_id,
-            operation_id: op_id,
-            mark_succeeded,
-            expected_generation_or_revision: 2,
-            reason: "natural-language override unknown operation probe".to_owned(),
-        });
+        let api_l5 =
+            h_api.dispatch_structured_api(&ControlCommand::OverrideEffectUnknownOperation {
+                control_command_id: op_id,
+                operation_id: op_id,
+                mark_succeeded,
+                expected_generation_or_revision: 2,
+                reason: "natural-language override unknown operation probe".to_owned(),
+            });
         assert_eq!(gui_l5.receipt_hex, nl_l5);
         assert_eq!(gui_l5.receipt_hex, cli_l5);
         assert_eq!(gui_l5.receipt_hex, api_l5);
@@ -2166,12 +2178,12 @@ async fn four_entry_receipt_hex_byte_parity_across_reads_and_scoped_mutations() 
 
     // 5. Controlled `RequestProcessMigration` (`IPC-D7` `[CELL-FENCE-001]`):
     //    succeeds to OnlineRemote peer `0xCF`, fails fenced (`FENCED`) to Partitioned `0xD9`,
-    //    and replays byte-identically across all 4 entries!
+    //    with identical outputs from the four independently seeded surfaces.
     let proc_id = [0x81; 16];
     let proc_hex = hex(&proc_id);
     let peer_hex = "cf".repeat(16);
     let gui_mig = submit_control_with_id_core(
-        &h.app_state,
+        &h_gui.app_state,
         ControlAction::RequestProcessMigration {
             process_id_hex: proc_hex.clone(),
             destination_cell_id_hex: peer_hex.clone(),
@@ -2186,12 +2198,12 @@ async fn four_entry_receipt_hex_byte_parity_across_reads_and_scoped_mutations() 
         gui_mig.outcome,
         OutcomeDto::ProcessMigrationRequested { .. }
     ));
-    let nl_mig = h
+    let nl_mig = h_nl
         .dispatch_nl_shell(&format!(
             "migrate process {proc_hex} to cell {peer_hex} expecting 2"
         ))
         .await;
-    let cli_mig = h
+    let cli_mig = h_cli
         .dispatch_cli_subprocess(&[
             "migrate-process",
             &proc_hex,
@@ -2201,7 +2213,7 @@ async fn four_entry_receipt_hex_byte_parity_across_reads_and_scoped_mutations() 
             "natural-language process migration",
         ])
         .await;
-    let api_mig = h.dispatch_structured_api(&ControlCommand::RequestProcessMigration {
+    let api_mig = h_api.dispatch_structured_api(&ControlCommand::RequestProcessMigration {
         control_command_id: proc_id,
         process_id: proc_id,
         destination_cell_id: [0xCF; 16],
@@ -2213,7 +2225,7 @@ async fn four_entry_receipt_hex_byte_parity_across_reads_and_scoped_mutations() 
     assert_eq!(gui_mig.receipt_hex, api_mig);
 
     let fenced_mig = submit_control_with_id_core(
-        &h.app_state,
+        &h_gui.app_state,
         ControlAction::RequestProcessMigration {
             process_id_hex: "82".repeat(16),
             destination_cell_id_hex: "d9".repeat(16),
@@ -2231,22 +2243,42 @@ async fn four_entry_receipt_hex_byte_parity_across_reads_and_scoped_mutations() 
 
     // 6. QueryControlCommandStatus 4-entry byte parity on the completed migration command
     let gui_status = dispatch_app_state(
-        &h.app_state,
+        &h_gui.app_state,
         build_query_control_command_status(&proc_hex).unwrap(),
     )
     .await
     .unwrap()
     .receipt_hex;
-    let nl_status = h
+    let nl_status = h_nl
         .dispatch_nl_shell(&format!("query command status {proc_hex}"))
         .await;
-    let cli_status = h
+    let cli_status = h_cli
         .dispatch_cli_subprocess(&["query-command-status", &proc_hex])
         .await;
-    let api_status = h.dispatch_structured_api(&ControlCommand::QueryControlCommandStatus {
+    let api_status = h_api.dispatch_structured_api(&ControlCommand::QueryControlCommandStatus {
         target_command_id: proc_id,
     });
     assert_eq!(gui_status, nl_status);
     assert_eq!(gui_status, cli_status);
     assert_eq!(gui_status, api_status);
+
+    // The same store must keep local queries separate from authenticated
+    // command owners, even though independent runs have identical outputs.
+    let query = ControlCommand::QueryControlCommandStatus {
+        target_command_id: proc_id,
+    };
+    let denied = h_gui.structured_receipt(&query).outcome.unwrap_err();
+    assert_eq!(denied.code(), nlos_schema::sabi::v1::SabiErrorCode::Rights);
+    let denied = dispatch_app_state(&h_api.app_state, query).await.unwrap();
+    assert!(matches!(
+        denied.outcome,
+        OutcomeDto::Failure { code, .. } if code == "SABI_ERROR_CODE_RIGHTS"
+    ));
+    let again = dispatch_app_state(
+        &h_gui.app_state,
+        build_query_control_command_status(&proc_hex).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.receipt_hex, gui_status);
 }

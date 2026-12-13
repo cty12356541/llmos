@@ -1514,6 +1514,137 @@ mod socket_suite {
         harness.stop();
     }
 
+    // Exercise a real client disconnect. The test waits on the daemon's
+    // local ledger solely to place the cut after the write. The client
+    // consumes no response bytes and knows only its preallocated ID.
+    async fn disconnect_without_reading_reply(
+        harness: &DaemonHarness,
+        principal: PrincipalId,
+        key: &SigningKey,
+        request: &nlos_schema::sabi::v1::ExchangeRequest,
+        id: [u8; 16],
+    ) {
+        let mut client = authenticated_connect(
+            &harness.auth_socket,
+            TransportConfig::default(),
+            principal,
+            |digest: &[u8; 32]| Ok(key.sign(digest).to_bytes()),
+        )
+        .await
+        .unwrap();
+        client
+            .send(&nlos_schema::encode_exchange_request(request).unwrap())
+            .await
+            .unwrap();
+        let ledger = harness.daemon.desktop_surface.command_ledger();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while ledger.lookup(id).is_none_or(|row| row.receipt_id.is_none()) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("write did not complete before disconnect");
+        drop(client);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn authenticated_command_reconciliation_owns_status_across_connections() {
+        use nlos_schema::sabi::v1::{
+            ControlCommandLifecycleState, ControlScope, ExchangeRequest, SettingsDomainKind,
+        };
+        use nlos_schema::{decode_control_command_result, decode_control_command_status_snapshot};
+
+        let (harness, _kept) = start("owner", Duration::from_secs(30), None, true, true);
+        let bootstrap = |seed| {
+            let key = SigningKey::from_bytes(&[seed; 32]);
+            let BootstrapDecision::Created(binding) = harness
+                .daemon
+                .identity
+                .bootstrap_principal(BootstrapPrincipalRequest {
+                    principal_profile_digest: [seed; 32],
+                    control_domain_policy_digest: [seed; 32],
+                    public_key: key.verifying_key().to_bytes(),
+                    key_purpose: KeyPurpose::SemanticSigning,
+                    key_valid_from_ms: 0,
+                    key_valid_until_ms: 4_102_444_800_000,
+                    idempotency_key: IdempotencyKey::from_bytes([seed; 16]),
+                    created_at_ms: 0,
+                })
+                .unwrap()
+            else {
+                unreachable!("fresh principal")
+            };
+            (binding.principal_id, key)
+        };
+        let (a, key_a) = bootstrap(0xa1);
+        let (b, key_b) = bootstrap(0xb1);
+        assert_ne!(a, b);
+        let id = [0x53; 16];
+        let write = |value| ExchangeRequest {
+            envelope: Some(
+                build_request_envelope(&ControlCommand::UpdateSettingsDomain {
+                    control_command_id: id,
+                    scope: ControlScope::Workspace,
+                    target_id: [0x72; 16],
+                    expected_generation_or_revision: 1,
+                    domain_kind: SettingsDomainKind::Workspace,
+                    key: "grid".to_owned(),
+                    value_cbor: vec![value],
+                    reason: "update grid".to_owned(),
+                })
+                .unwrap(),
+            ),
+        };
+        let query = || ExchangeRequest {
+            envelope: Some(
+                build_request_envelope(&ControlCommand::QueryControlCommandStatus {
+                    target_command_id: id,
+                })
+                .unwrap(),
+            ),
+        };
+        disconnect_without_reading_reply(&harness, a, &key_a, &write(1), id).await;
+        let owner = authenticated_client(&harness.auth_socket, a, &key_a).await;
+        let recovered = owner.exchange_validated(query()).await.unwrap();
+        let recovered =
+            decode_control_command_status_snapshot(&recovered.envelope().payload).unwrap();
+        assert_eq!(recovered.control_command_id, id);
+        assert_eq!(recovered.state(), ControlCommandLifecycleState::Completed);
+        assert!(recovered.receipt.is_some());
+        drop(owner);
+
+        let stranger = authenticated_client(&harness.auth_socket, b, &key_b).await;
+        let local = plain_client(&harness.plain_socket).await;
+        for client in [&stranger, &local] {
+            for request in [query(), write(1), write(2)] {
+                let reply = client.exchange_validated(request).await.unwrap();
+                assert_eq!(
+                    failure_of(reply.envelope()),
+                    (SabiErrorCode::Rights, RetryDirective::DoNotRetry)
+                );
+            }
+        }
+        let owner = authenticated_client(&harness.auth_socket, a, &key_a).await;
+        let conflict = owner.exchange_validated(write(2)).await.unwrap();
+        assert_eq!(
+            failure_of(conflict.envelope()),
+            (SabiErrorCode::Conflict, RetryDirective::DoNotRetry)
+        );
+        let read = owner.exchange_validated(query()).await.unwrap();
+        let status = decode_control_command_status_snapshot(&read.envelope().payload).unwrap();
+        assert_eq!(status.state(), ControlCommandLifecycleState::Completed);
+        assert_eq!(status.control_command_id, id);
+        assert_eq!(status.receipt, recovered.receipt);
+        // Explicit replay is a separate idempotency check. Reconciliation
+        // above used only the single read after losing the acknowledgment.
+        let original = owner.exchange_validated(write(1)).await.unwrap();
+        let submitted = decode_control_command_result(&original.envelope().payload).unwrap();
+        assert_eq!(submitted.receipt, recovered.receipt);
+        let replay = owner.exchange_validated(write(1)).await.unwrap();
+        assert_eq!(replay.envelope(), original.envelope());
+        harness.stop();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[allow(clippy::too_many_lines)] // Two-principal scenario across three connections.
     async fn authenticated_wait_face_binds_mutation_keys_to_the_verified_principal() {
