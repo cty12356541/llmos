@@ -1,6 +1,6 @@
 # 两个可独立构建的参考应用
 
-从仓库根目录运行。两个命令行程序使用标准库和 `sha2`。输入为不带表头的 UTF-8 TSV，最多 1 MiB。输出最后一行为前面全部字节的 SHA-256。格式错误或记录重复时退出 2，标准输出为空。
+从仓库根目录运行。两个命令行程序的无参数模式均读取不带表头的 UTF-8 TSV，最多 1 MiB。输出最后一行为前面全部字节的 SHA-256。格式错误或记录重复时退出 2，标准输出为空。巡检应用另有带图片和修订的 [JSON 模式](#离线编辑带图报告)。
 
 ## 巡检报告
 
@@ -12,6 +12,66 @@ printf 'north\tgate\tissue\tloose hinge\nnorth\tmeter\tok\tstable\n' |
 ```
 
 首行应为 `records=2 routes=1 ok=1 issue=1 pending=0`。
+
+### 离线编辑带图报告
+
+`field-survey-app --document-v1` 每次从标准输入接收一份已获授权的 JSON 快照。以下例子用模拟的指示灯图片生成第 3 版报告，重开后更新西区电表的复核结果，在第 4 版搜索“异常”，导出可直接打开或打印的中文 HTML。脚本将两版 JSON 和导出文件保存到新临时目录。保留 JSON 用于下次编辑。
+
+首次执行前按下文预取应用依赖。准备好缓存后可断网运行。
+
+```sh
+python3 -B - <<'PY'
+import base64, hashlib, json, pathlib, subprocess, tempfile
+
+output = pathlib.Path(tempfile.mkdtemp(prefix="survey-"))
+def run(action, data):
+    args = ["cargo", "run", "--quiet", "--frozen", "--manifest-path",
+            "examples/ecosystem-apps/Cargo.toml", "-p", "field-survey-app",
+            "--", "--document-v1", action]
+    return subprocess.check_output(args, input=json.dumps(data, ensure_ascii=False).encode())
+
+png = ("iVBORw0KGgoAAAANSUhEUgAAALQAAABmBAMAAACQFaYlAAAAElBMVEURHiYmO0Pn6+vvQSdhUzYm"
+       "SEMCwHrMAAAACXBIWXMAAAsTAAALEwEAmpwYAAAAZ0lEQVRo3u3ZsQmAMBCG0VshbqAruIIruP8q"
+       "FiHFkUbhFIT3lX/x6guJ7bUCjUaj0eje2spa0Gg0Gt3nmHq6ou/Te2ogR2qsZwqNRqPRaDQa/Rfa"
+       "EfwV7XGHRqPRFbRvCDQajUbXdwFPljIH6PTMewAAAABJRU5ErkJggg==")
+photo = {"id": "IMG-26", "revision": 1,
+         "sha256": hashlib.sha256(base64.b64decode(png)).hexdigest(), "png_base64": png}
+report = {"version": 1, "report_id": "WX-107", "revision": 3, "records": [
+    {"route": "东区", "checkpoint": "2 号柜", "status": "issue",
+     "note": "红色告警灯常亮，已通知值班员核对告警记录。", "photo": photo},
+    {"route": "西区", "checkpoint": "电表", "status": "pending", "note": "等待读数复核。"},
+    {"route": "西区", "checkpoint": "门禁", "status": "ok", "note": "闭门器复位正常。"}
+]}
+source = output / "WX-107-v3.json"
+source.write_bytes(run("create", report))
+doc = json.loads(run("open", json.loads(source.read_bytes())))
+edit = {"document": doc, "expected_revision": 3, "expected_sha256": doc["report_sha256"],
+        "route": "西区", "checkpoint": "电表", "status": "ok", "note": "读数与台账一致。"}
+updated = output / "WX-107-v4.json"
+updated.write_bytes(run("edit", edit))
+current = json.loads(updated.read_bytes())
+print(run("search", {"document": current, "query": "异常"}).decode())
+html = output / "WX-107-v4.html"
+html.write_bytes(run("export", current))
+print(html)
+PY
+```
+
+| 操作 | 输入与输出 |
+|---|---|
+| `create` | 按示例导入 `report`，保留编号、正修订号和输入顺序。返回含 `report` 和 `report_sha256` 的文档 |
+| `open` | 校验文档、图片及各自摘要，返回可继续编辑的文档。重开程序生成的文档应逐字节一致 |
+| `edit` | 校验原文档及期望修订号、摘要，按路线和检查项更新状态与备注。只增加一版，拒绝无变化、找不到检查项或版本溢出 |
+| `search` | 在当前文档内按区分大小写的子串检索报告编号、路线、检查项、备注、中文状态或附件编号。结果含编号、修订和匹配记录，省略图片字节 |
+| `export` | 校验文档后输出单文件 HTML。图片内嵌，文字转义，无脚本和网络请求 |
+
+每次输入最多 1 MiB，文档为后续编辑预留 8 KiB。版本固定为 1。报告、记录和附件必须使用 JSON 对象，状态使用字符串。允许调整键的顺序，拒绝重复键、未知键和类型替换。未附图的记录省略 `photo`。报告、附件编号均为 1–64 个 ASCII 字母、数字、下划线或连字符。修订用正的 64 位无符号整数。每份报告含 1–256 条记录，沿用四列模式的状态与唯一性约束。路线、检查项、查询词各限 128 个 UTF-8 字节，备注限 1024 字节，均非空且无首尾空白、控制字符。
+
+每项至多带一张图，全报告共 1–8 张，附件编号唯一。仅收标准 Base64 编码的静态 PNG，解码后的文件最多 256 KiB，宽高均不超过 2048 像素。应用逐行解码、检查调色板索引，并验证所有连续 IDAT 块恰好组成一条完整的 zlib 流，解压长度与图片扫描行一致。
+
+附件摘要为原始 PNG 字节的 SHA-256。报告摘要覆盖输出中的 `report` 对象，含图片和修订。用 Python 对未重排字段的 `doc["report"]` 计算 `hashlib.sha256(json.dumps(doc["report"], ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()` 可独立核对。摘要均用小写十六进制。
+
+程序仅变换输入快照，不打开用户路径或保存状态。无效请求退出 2，标准输出为空。摘要只能检出内容变化。宿主仍须核对权限、撤权和真实存储头，提交时按期望修订做原子比较与交换，并保管历史及回执。此例未验证签名安装、并发提交、跨报告搜索或跨设备同步。
 
 ## 知识索引
 

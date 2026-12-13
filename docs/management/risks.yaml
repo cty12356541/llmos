@@ -225,6 +225,7 @@
   mitigation: "明确区分两层：SABI v1.0 9/9 基线已通过 E1 黄金不可变门禁（epochs/v1.0 11 向量）、E3 sabi-compat-diff 破坏性变更阻断器、E6 四款解耦生态样板与 E7 ROAD-E-001 N-1->N 零重编译升级矩阵实证，其正式长期冻结仍待维护者终批；W82-B1（w82-b-contract-20261116）在不改 v1.0 9 通道的前提下依 SABI v1.1 纯增量新增 3 个通道（REGISTRY 共 12 通道，新增 epochs/v1.1 与 v1.1-blob-20261116），W82-B2/B3/B4 库级完成、W82-R3-GW-FIX（w82-r3-gateway-envelope-fix-20261121）修复 GAP-2 Part A，全 8 通道 daemon 挂载及后续 ROAD-E-001 复验尚待 ADR-0028（PROPOSED）签认"
   evidence_refs:
     - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
+    - docs/evidence/stage-e/e-data-001-offline-report-20261213.md
     - docs/evidence/stage-e/e-eco-002-isolated-builds-20261213.md
     - docs/evidence/stage-e/e-sabi-001-version-matrix-and-deprecation.md
     - docs/evidence/stage-e/e-sabi-002-five-lang-golden-corpus.md
@@ -232,7 +233,7 @@
     - docs/evidence/stage-e/e-road-001-zero-recompile-host-upgrade-gate.md
     - docs/evidence/stage-e/w82-b-contract-20261116.md
     - docs/evidence/stage-e/w82-r3-gateway-envelope-fix-20261121.md
-  review_point: "2026-12-13 原 18 条依赖违规已在参考包修复。四个交付根通过树外构建。阶段 E 退出及长期冻结前仍须在独立机器实际运行冻结前后的同一程序，核对输入、输出与数据。全八通道挂载及后续 SABI 次版本演进时复核。"
+  review_point: "2026-12-13 原 18 条依赖违规已在参考包修复。四个交付根通过树外构建。带图报告只验证新 CLI 的快照处理。阶段 E 退出及长期冻结前仍须在独立机器实际运行冻结前后的同一程序，核对输入、输出与数据。全八通道挂载及后续 SABI 次版本演进时复核。"
 
 - id: RISK-E-02
   category: security-bypass

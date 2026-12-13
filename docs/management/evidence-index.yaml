@@ -1314,6 +1314,13 @@
   assurance: H3
   date: "2026-12-13"
 # ---------------------------------------------------------------------------
+- id: e-data-001-offline-report-20261213
+  path: docs/evidence/stage-e/e-data-001-offline-report-20261213.md
+  title: "E-DATA-001 带图巡检报告的创建、修改、检索与导出"
+  scope: "树外应用可离线处理两组带图输入，验证文档、附件及拒绝路径。快照由调用方提供，未验证签名安装、宿主并发提交或撤销。"
+  assurance: H3
+  date: "2026-12-13"
+# ---------------------------------------------------------------------------
 # Stage E W82 External Dogfood Upstream Issue Report Registration
 # ---------------------------------------------------------------------------
 - id: e-dogfood-001-qq-agent-l015-channel-payload-bound

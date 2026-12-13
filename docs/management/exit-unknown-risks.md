@@ -16,7 +16,7 @@
 
 - `RISK-B-07` / DEL-CAP [同库调度回归](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)已通过。有界选择已通过 10K 受测负载的两序对照。原始请求接口未增加窗口，重启时轮转游标会重置。继续核验其他入口和跨库调度。
 - `RISK-B-06` / DEL-UX 已确认[命令面板限于预览](../evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md)。接入任务创建后，须以同一任务标识核对授权、实际执行和业务回执。[控制命令回执](../evidence/stage-d/d-ipc-002-command-ownership-20261213.md)已验证进程内重连，淘汰标识增长与重启恢复仍待解决。
-- `RISK-B-05` / `RISK-E-01` / DEL-ECO 的[树外构建验证](../evidence/stage-e/e-eco-002-isolated-builds-20261213.md)已通过。继续验证同一份独立旧应用能在升级后实际运行，并保留原始数据。
+- `RISK-B-05` / `RISK-E-01` / DEL-ECO 的[树外构建验证](../evidence/stage-e/e-eco-002-isolated-builds-20261213.md)已通过。继续验证同一份独立旧应用能在升级后实际运行，并保留原始数据。[带图报告](../evidence/stage-e/e-data-001-offline-report-20261213.md)为独立进程处理输入的证据，尚缺宿主的单次并发提交与撤销检查。
 - `RISK-B-05` / W82 的[候选复验](../evidence/stage-e/reviews/w82-r5-20261213.md)保留原吞吐标准。受管子进程退出撤销、取消回执、终态唤醒和真实消费者仍待验证。
 
 ## 0. P0 声明（§6.5.5 / §C.5.5 / §D.5.5 条件 1 的 P0 半边 + 条件 3 的清零确认）
