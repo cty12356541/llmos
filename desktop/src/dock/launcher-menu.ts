@@ -14,7 +14,7 @@ import {
   type WorkstationLocale,
 } from "../ui";
 
-export type InstalledApplicationStatus = "ACTIVE" | "DISABLED" | "UNINSTALLED";
+export type InstalledApplicationStatus = "ACTIVE" | "DISABLED" | "UNINSTALLED" | "UNAVAILABLE";
 
 export interface InstalledApplicationEntry {
   readonly applicationIdHex: string;
@@ -23,12 +23,14 @@ export interface InstalledApplicationEntry {
   readonly displayName: string;
   readonly publisherName?: string;
   readonly versionLabel?: string;
+  readonly installedAtLabel?: string;
   readonly icon?: IconName;
   readonly status: InstalledApplicationStatus;
   readonly installationGeneration: number;
   readonly expectedGenerationOrRevision?: number;
   readonly manifestDigestHex?: string;
   readonly hasActiveTasks?: boolean;
+  readonly taskActivityIncomplete?: boolean;
   readonly activeTaskCount?: number;
   readonly activeProcessIdsHex?: readonly string[];
   readonly pinnedToTaskbar?: boolean;
@@ -100,13 +102,14 @@ export function computeLauncherAppVerbs(
   return {
     canLaunch: isActive,
     canDisable: isActive,
-    canUninstall: !isUninstalled && !activeTasks,
+    canUninstall: (isActive || entry.status === "DISABLED") && !activeTasks && !entry.taskActivityIncomplete,
     uninstallLockedByActiveTasks: !isUninstalled && activeTasks,
   };
 }
 
 export class ApplicationLauncherModel {
   private readonly appsByKey = new Map<string, InstalledApplicationEntry>();
+  private readonly ambiguousBindings = new Set<string>();
   private orderedApps: InstalledApplicationEntry[] = [];
   private readonly knownPackageIds = new Set<string>();
   private readonly knownProcessIds = new Set<string>();
@@ -133,17 +136,22 @@ export class ApplicationLauncherModel {
     entries: readonly InstalledApplicationEntry[],
   ): void {
     this.appsByKey.clear();
+    this.ambiguousBindings.clear();
     this.orderedApps = [...entries];
+    const seenPackages = new Set<string>();
 
     for (const entry of entries) {
       const key = compositeAppKey(
         entry.applicationIdHex,
         entry.installationIdHex,
       );
+      if (this.appsByKey.has(key)) this.ambiguousBindings.add(key);
       this.appsByKey.set(key, entry);
 
       const normPkg = normalizeId(entry.packageIdHex);
       if (normPkg.length > 0) {
+        if (seenPackages.has(normPkg)) this.ambiguousBindings.add(normPkg);
+        seenPackages.add(normPkg);
         this.knownPackageIds.add(normPkg);
       }
       for (const procId of entry.activeProcessIdsHex ?? []) {
@@ -171,6 +179,18 @@ export class ApplicationLauncherModel {
 
   public getInstalledApplications(): readonly InstalledApplicationEntry[] {
     return [...this.orderedApps];
+  }
+
+  /** Launch uses the app/installation pair. Mutations additionally need one unambiguous package revision. */
+  public hasMutationBinding(entry: InstalledApplicationEntry): entry is InstalledApplicationEntry & { packageIdHex: string } {
+    const validId = (id?: string) => typeof id === "string" && /^(?!0{32}$)[a-f0-9]{32}$/i.test(id);
+    if (entry.status === "UNAVAILABLE" || !validId(entry.packageIdHex) ||
+        !validId(entry.applicationIdHex) || !validId(entry.installationIdHex) ||
+        !Number.isSafeInteger(entry.installationGeneration) || entry.installationGeneration < 1 ||
+        entry.expectedGenerationOrRevision !== entry.installationGeneration ||
+        this.getApplication(entry.applicationIdHex, entry.installationIdHex) !== entry) return false;
+    const key = compositeAppKey(entry.applicationIdHex, entry.installationIdHex);
+    return !this.ambiguousBindings.has(key) && !this.ambiguousBindings.has(normalizeId(entry.packageIdHex));
   }
 
   public getApplication(
@@ -309,10 +329,13 @@ interface LauncherCopy {
   readonly statusActive: string;
   readonly statusDisabled: string;
   readonly statusUninstalled: string;
+  readonly statusUnknown: string;
   readonly launchBtn: string;
   readonly disableBtn: string;
   readonly uninstallBtn: string;
   readonly activeTasksLockReason: string;
+  readonly incompleteTasks: string;
+  readonly controlsUnavailable: string;
 }
 
 const LAUNCHER_COPY: Readonly<Record<WorkstationLocale, LauncherCopy>> = {
@@ -323,10 +346,13 @@ const LAUNCHER_COPY: Readonly<Record<WorkstationLocale, LauncherCopy>> = {
     statusActive: "就绪",
     statusDisabled: "已禁用",
     statusUninstalled: "已卸载",
+    statusUnknown: "未知",
     launchBtn: "打开应用",
     disableBtn: "禁用应用",
     uninstallBtn: "卸载应用",
     activeTasksLockReason: "存在运行中任务，暂不可卸载",
+    incompleteTasks: "任务状态未核实，暂不可卸载",
+    controlsUnavailable: "操作不可用",
   },
   "en-US": {
     heading: "Installed Applications",
@@ -335,10 +361,13 @@ const LAUNCHER_COPY: Readonly<Record<WorkstationLocale, LauncherCopy>> = {
     statusActive: "Ready",
     statusDisabled: "Disabled",
     statusUninstalled: "Uninstalled",
+    statusUnknown: "Unknown",
     launchBtn: "Launch",
     disableBtn: "Disable",
     uninstallBtn: "Uninstall",
     activeTasksLockReason: "Active tasks running; uninstall locked",
+    incompleteTasks: "Task status unavailable. Uninstall locked.",
+    controlsUnavailable: "Controls unavailable",
   },
 };
 
@@ -371,6 +400,8 @@ function statusLabelForEntry(
       return copy.statusDisabled;
     case "UNINSTALLED":
       return copy.statusUninstalled;
+    case "UNAVAILABLE":
+      return copy.statusUnknown;
   }
 }
 
@@ -402,6 +433,7 @@ export function renderLauncherMenuHtml(options: LauncherMenuOptions): string {
       : entries
           .map((entry, idx) => {
             const verbs = computeLauncherAppVerbs(entry);
+            const bound = model.hasMutationBinding(entry);
             const iconName: IconName = entry.icon ?? "app-launcher";
             const statusText = statusLabelForEntry(entry.status, copy);
             const versionPart = entry.versionLabel ? ` · ${entry.versionLabel}` : "";
@@ -435,14 +467,16 @@ export function renderLauncherMenuHtml(options: LauncherMenuOptions): string {
               `<span>${escapeHtml(copy.launchBtn)}</span>` +
               `</button>` +
               `<button type="button" class="nlos-btn nlos-launcher-row__btn" ` +
-              `data-launcher-action="disable-application"${verbs.canDisable ? "" : " disabled"}>` +
+              `data-launcher-action="disable-application"${bound && verbs.canDisable ? "" : " disabled"}>` +
               `<span>${escapeHtml(copy.disableBtn)}</span>` +
               `</button>` +
               `<button type="button" class="nlos-btn nlos-launcher-row__btn" ` +
-              `data-launcher-action="uninstall-application"${verbs.canUninstall ? "" : " disabled"}>` +
+              `data-launcher-action="uninstall-application"${bound && verbs.canUninstall ? "" : " disabled"}>` +
               `<span>${escapeHtml(copy.uninstallBtn)}</span>` +
               `</button>` +
               `${lockBadge}` +
+              (bound && !lockBadge && entry.taskActivityIncomplete ? `<span class="nlos-launcher-row__meta">${escapeHtml(copy.incompleteTasks)}</span>` : "") +
+              (bound ? "" : `<span class="nlos-launcher-row__meta">${escapeHtml(copy.controlsUnavailable)}</span>`) +
               `</div>` +
               `</li>`
             );
@@ -508,6 +542,7 @@ export function createLauncherMenuElement(options: LauncherMenuOptions): HTMLEle
   } else {
     entries.forEach((entry, idx) => {
       const verbs = computeLauncherAppVerbs(entry);
+      const bound = model.hasMutationBinding(entry);
       const li = doc.createElement("li");
       li.className = "nlos-launcher-row";
       li.setAttribute("data-launcher-index", String(idx));
@@ -577,16 +612,16 @@ export function createLauncherMenuElement(options: LauncherMenuOptions): HTMLEle
       disableBtn.type = "button";
       disableBtn.className = "nlos-btn nlos-launcher-row__btn";
       disableBtn.setAttribute("data-launcher-action", "disable-application");
-      disableBtn.disabled = !verbs.canDisable;
+      disableBtn.disabled = !bound || !verbs.canDisable;
       const disableLabel = doc.createElement("span");
       disableLabel.textContent = copy.disableBtn;
       disableBtn.appendChild(disableLabel);
       disableBtn.addEventListener("click", () => {
+        if (!verbs.canDisable || !model.hasMutationBinding(entry)) return;
         options.callbacks?.onDisableApplication?.({
           applicationIdHex: entry.applicationIdHex,
           installationIdHex: entry.installationIdHex,
-          expectedGenerationOrRevision:
-            entry.expectedGenerationOrRevision ?? entry.installationGeneration,
+          expectedGenerationOrRevision: entry.installationGeneration,
         });
       });
       actions.appendChild(disableBtn);
@@ -595,22 +630,28 @@ export function createLauncherMenuElement(options: LauncherMenuOptions): HTMLEle
       uninstallBtn.type = "button";
       uninstallBtn.className = "nlos-btn nlos-launcher-row__btn";
       uninstallBtn.setAttribute("data-launcher-action", "uninstall-application");
-      uninstallBtn.disabled = !verbs.canUninstall;
+      uninstallBtn.disabled = !bound || !verbs.canUninstall;
       const uninstallLabel = doc.createElement("span");
       uninstallLabel.textContent = copy.uninstallBtn;
       uninstallBtn.appendChild(uninstallLabel);
       uninstallBtn.addEventListener("click", () => {
-        if (!verbs.canUninstall) {
+        if (!verbs.canUninstall || !model.hasMutationBinding(entry)) {
           return;
         }
         options.callbacks?.onUninstallApplication?.({
           applicationIdHex: entry.applicationIdHex,
           installationIdHex: entry.installationIdHex,
-          expectedGenerationOrRevision:
-            entry.expectedGenerationOrRevision ?? entry.installationGeneration,
+          expectedGenerationOrRevision: entry.installationGeneration,
         });
       });
       actions.appendChild(uninstallBtn);
+
+      if (!bound || (entry.taskActivityIncomplete && !verbs.uninstallLockedByActiveTasks)) {
+        const hint = doc.createElement("span");
+        hint.className = "nlos-launcher-row__meta";
+        hint.textContent = bound ? copy.incompleteTasks : copy.controlsUnavailable;
+        actions.appendChild(hint);
+      }
 
       if (verbs.uninstallLockedByActiveTasks) {
         const lockSpan = doc.createElement("span");

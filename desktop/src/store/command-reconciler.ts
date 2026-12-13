@@ -54,6 +54,8 @@ export interface TrackedCommandEntry<TAction = AnyControlActionInput> {
   readonly targetKey: string;
   readonly action: TAction | null;
   readonly state: TrackedCommandState;
+  /** The status describes the ID's history, but cannot prove this particular intent. */
+  readonly unbound?: boolean;
   readonly reconcileResolution: ReconcileResolution | null;
   readonly safeToIssueFreshCommand: boolean;
   readonly receiptHex: string | null;
@@ -106,6 +108,7 @@ export interface CommandReconcilerOptions<
 export interface DispatchRequest<TAction = AnyControlActionInput> {
   readonly action: TAction;
   readonly targetKey?: string;
+  /** Explicit replay / diagnostic ID. A status read alone cannot bind its original verb. */
   readonly controlCommandIdHex?: string;
 }
 
@@ -118,6 +121,15 @@ export type CommandDispatchResult<
       readonly controlCommandIdHex: string;
       readonly targetKey: string;
       readonly receipt: TypedReceiptDto<TOutcome>;
+    }
+  | {
+      readonly ok: true;
+      readonly state: "SUCCEEDED";
+      readonly controlCommandIdHex: string;
+      readonly targetKey: string;
+      /** A status read returns a reference, never the missing write receipt. */
+      readonly receiptIdHex: string;
+      readonly recovered: true;
     }
   | {
       readonly ok: false;
@@ -174,9 +186,25 @@ export interface CommandReconcileResult {
   readonly failureMessage: string | null;
 }
 
-function formatCounterAs32Hex(seq: number): string {
-  const hex = Math.max(1, Math.trunc(seq)).toString(16);
-  return hex.padStart(32, "0").slice(-32);
+const ID_HEX = /^[0-9a-f]{32}$/i;
+
+function freshCommandId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function controlTargetId(action: unknown): string | undefined {
+  if (!action || typeof action !== "object") return undefined;
+  const input = action as Record<string, unknown>;
+  for (const key of [
+    "targetIdHex", "nodeIdHex", "planIdHex", "processIdHex", "topicIdHex",
+    "attemptIdHex", "operationIdHex", "candidateIdHex", "scopeTargetIdHex",
+    "associationIdHex", "grantIdHex",
+  ]) {
+    const value = input[key];
+    if (typeof value === "string") return value.trim().toLowerCase();
+  }
+  return undefined;
 }
 
 export function deriveLogicalTargetKey(action: unknown): string {
@@ -186,24 +214,12 @@ export function deriveLogicalTargetKey(action: unknown): string {
   const rec = action as Record<string, unknown>;
   const actionKind = typeof rec.action === "string" ? rec.action : "command";
   const scope = typeof rec.scope === "string" ? rec.scope : "default";
-  const target =
-    typeof rec.targetIdHex === "string"
-      ? rec.targetIdHex
-      : typeof rec.planIdHex === "string"
-        ? rec.planIdHex
-        : typeof rec.processIdHex === "string"
-          ? rec.processIdHex
-          : typeof rec.topicIdHex === "string"
-            ? rec.topicIdHex
-            : typeof rec.attemptIdHex === "string"
-              ? rec.attemptIdHex
-              : typeof rec.operationIdHex === "string"
-                ? rec.operationIdHex
-                : typeof rec.candidateIdHex === "string"
-                  ? rec.candidateIdHex
-                  : typeof rec.scopeTargetIdHex === "string"
-                    ? rec.scopeTargetIdHex
-                    : "global";
+  const target = controlTargetId(action) ?? "global";
+  // Both spellings compile to the same write in normalizeControlAction.
+  if (actionKind === "scoped-operation" && typeof rec.verb === "string") {
+    const kind = rec.verb.endsWith("-application") ? rec.verb : rec.verb + "-operation";
+    return `${scope}:${kind}:${target}`;
+  }
   const verb = typeof rec.verb === "string" ? `:${rec.verb}` : "";
   return `${scope}:${actionKind}${verb}:${target}`;
 }
@@ -218,16 +234,34 @@ function isOutcomeFailure(
   );
 }
 
+function workstationResultKind(action: unknown): string | undefined {
+  const input = action as { action?: string; verb?: string } | null;
+  const verb = input?.action === "scoped-operation" ? input.verb : input?.action;
+  switch (verb) {
+    case "pause": case "pause-operation": return "operation_paused";
+    case "resume": case "resume-operation": return "operation_resumed";
+    case "cancel": case "cancel-operation": return "operation_cancelled";
+    case "disable-application": return "application_disabled";
+    case "uninstall-application": return "application_uninstalled";
+    default: return undefined;
+  }
+}
+
 function isTransportAmbiguousFailure(
   failure: Extract<OutcomeDto, { kind: "failure" }>,
 ): boolean {
-  const code = failure.code.trim().toUpperCase();
-  const retry = failure.retry.trim().toUpperCase();
+  const code = failure.code.trim().toUpperCase().replace(/^SABI_ERROR_CODE_/, "");
+  const retry = failure.retry.trim().toUpperCase().replace(/^RETRY_DIRECTIVE_/, "");
   return (
     code === "IPC" ||
     code === "TIMEOUT" ||
+    code === "DEADLINE" ||
     code === "DEADLINE_EXCEEDED" ||
+    code === "UNCERTAIN" ||
+    code === "HOST_LOST" ||
     code === "EFFECT_UNKNOWN" ||
+    retry === "QUERY_OPERATION_OR_RETRY_SAME_IDEMPOTENCY_KEY" ||
+    retry === "RETRY_SAME_IDEMPOTENCY_KEY" ||
     retry === "RECONCILE_FIRST"
   );
 }
@@ -259,6 +293,19 @@ function isFullStatusReceipt(
   );
 }
 
+function reconciliationResult(entry: TrackedCommandEntry<unknown>): CommandReconcileResult {
+  return {
+    controlCommandIdHex: entry.controlCommandIdHex,
+    targetKey: entry.targetKey,
+    state: entry.state,
+    resolution: entry.reconcileResolution ?? "UNKNOWN_NEEDS_RECONCILE",
+    safeToIssueFreshCommand: entry.safeToIssueFreshCommand,
+    receiptIdHex: entry.receiptIdHex,
+    failureCode: entry.failureCode,
+    failureMessage: entry.failureMessage,
+  };
+}
+
 export class ControlCommandReconciler<
   TAction = AnyControlActionInput,
   TOutcome = OutcomeDto | StageDMutationOutcomeDto,
@@ -267,39 +314,28 @@ export class ControlCommandReconciler<
   private readonly statusTransport: GetControlCommandStatusTransport;
   private readonly nowMs: () => number;
   private readonly entries = new Map<string, TrackedCommandEntry<TAction>>();
-  private readonly aliasToCanonicalId = new Map<string, string>();
   private readonly unknownLockByTargetKey = new Map<string, string>();
-  private sequenceCounter = 0;
+  private epoch = 0;
 
   public constructor(
     options: CommandReconcilerOptions<TAction, TOutcome> = {},
   ) {
-    const defaultSubmit = submitControl as unknown as (
-      action: AnyControlActionInput,
-    ) => Promise<TypedReceiptDto<OutcomeDto | StageDMutationOutcomeDto>>;
     this.dispatchTransport =
       options.dispatchCommand ??
-      ((async (action: TAction) =>
-        (await defaultSubmit(
-          action as unknown as AnyControlActionInput,
-        )) as unknown as TypedReceiptDto<TOutcome>) as DispatchCommandTransport<
-        TAction,
-        TOutcome
-      >);
+      ((action, meta) =>
+        submitControl(
+          action as AnyControlActionInput,
+          meta.controlCommandIdHex,
+        ) as Promise<TypedReceiptDto<TOutcome>>);
     this.statusTransport =
       options.getControlCommandStatus ?? queryControlCommandStatus;
     this.nowMs = options.nowMs ?? (() => Date.now());
   }
 
-  private resolveCanonicalId(idHex: string): string {
-    return this.aliasToCanonicalId.get(idHex) ?? idHex;
-  }
-
   public getEntry(
     controlCommandIdHex: string,
   ): TrackedCommandEntry<TAction> | undefined {
-    const canonical = this.resolveCanonicalId(controlCommandIdHex);
-    return this.entries.get(canonical);
+    return this.entries.get(controlCommandIdHex.toLowerCase());
   }
 
   public listEntries(): readonly TrackedCommandEntry<TAction>[] {
@@ -312,7 +348,7 @@ export class ControlCommandReconciler<
       return null;
     }
     const entry = this.entries.get(cmdId);
-    if (entry === undefined || entry.state !== "UNKNOWN_NEEDS_RECONCILE") {
+    if (entry?.state !== "UNKNOWN_NEEDS_RECONCILE" && entry?.state !== "IN_FLIGHT") {
       this.unknownLockByTargetKey.delete(targetKey);
       return null;
     }
@@ -335,13 +371,16 @@ export class ControlCommandReconciler<
     targetKey: string,
     failureMessage = "Transport disconnected before receipt confirmation",
     action: TAction | null = null,
+    unbound = false,
   ): TrackedCommandEntry<TAction> {
+    controlCommandIdHex = controlCommandIdHex.toLowerCase();
     const now = this.nowMs();
     const existing = this.getEntry(controlCommandIdHex);
     const entry: TrackedCommandEntry<TAction> = {
       controlCommandIdHex,
       targetKey,
       action: action ?? existing?.action ?? null,
+      unbound: unbound || existing?.unbound,
       state: "UNKNOWN_NEEDS_RECONCILE",
       reconcileResolution: "UNKNOWN_NEEDS_RECONCILE",
       safeToIssueFreshCommand: false,
@@ -401,15 +440,36 @@ export class ControlCommandReconciler<
       };
     }
 
-    this.sequenceCounter += 1;
-    const initialCmdId =
-      request.controlCommandIdHex ?? formatCounterAs32Hex(this.sequenceCounter);
+    const canonicalId = request.controlCommandIdHex === undefined
+      ? freshCommandId()
+      : request.controlCommandIdHex.toLowerCase();
+    const previous = this.entries.get(canonicalId);
+    if (!ID_HEX.test(canonicalId) || (previous && (
+      previous.targetKey !== targetKey ||
+      JSON.stringify(previous.action) !== JSON.stringify(request.action)
+    ))) {
+      return {
+        ok: false, state: "REJECTED", targetKey, controlCommandIdHex: canonicalId,
+        code: previous ? "COMMAND_ID_CONFLICT" : "INVALID_COMMAND_ID",
+        message: previous ? "Command ID already belongs to a different request" : "Expected a 16-byte command ID",
+      };
+    }
     const startedAt = this.nowMs();
+    const epoch = this.epoch;
+    // Keep the dispatched payload stable even if its originating UI is edited.
+    const action = structuredClone(request.action);
+    let binding = request.controlCommandIdHex === undefined ? JSON.stringify(action) : null;
+    const expectedKind = workstationResultKind(action);
+    const unknown = (message: string) => ({
+      ok: false, state: "UNKNOWN_NEEDS_RECONCILE", code: "TRANSPORT_OUTCOME_UNKNOWN",
+      message, controlCommandIdHex: canonicalId, targetKey,
+    } as const);
 
-    this.entries.set(initialCmdId, {
-      controlCommandIdHex: initialCmdId,
+    this.unknownLockByTargetKey.set(targetKey, canonicalId);
+    this.entries.set(canonicalId, {
+      controlCommandIdHex: canonicalId,
       targetKey,
-      action: request.action,
+      action,
       state: "IN_FLIGHT",
       reconcileResolution: null,
       safeToIssueFreshCommand: false,
@@ -422,46 +482,27 @@ export class ControlCommandReconciler<
     });
 
     try {
-      const receipt = await this.dispatchTransport(request.action, {
-        controlCommandIdHex: initialCmdId,
+      const receipt = await this.dispatchTransport(action, {
+        controlCommandIdHex: canonicalId,
         targetKey,
       });
+      if (this.epoch !== epoch) return unknown("Command context changed");
 
-      const canonicalId =
-        typeof receipt.controlCommandIdHex === "string" &&
-        receipt.controlCommandIdHex.length > 0
-          ? receipt.controlCommandIdHex
-          : initialCmdId;
-
-      if (canonicalId !== initialCmdId) {
-        this.entries.delete(initialCmdId);
-        this.aliasToCanonicalId.set(initialCmdId, canonicalId);
+      if (receipt.controlCommandIdHex?.toLowerCase() !== canonicalId) {
+        throw new Error("Write receipt does not match the submitted command ID");
       }
 
       const finishedAt = this.nowMs();
 
       if (isOutcomeFailure(receipt.outcome)) {
         if (isTransportAmbiguousFailure(receipt.outcome)) {
-          this.markUnknownNeedsReconcile(
-            canonicalId,
-            targetKey,
-            receipt.outcome.safeMessage,
-            request.action,
-          );
-          return {
-            ok: false,
-            state: "UNKNOWN_NEEDS_RECONCILE",
-            code: "TRANSPORT_OUTCOME_UNKNOWN",
-            message: receipt.outcome.safeMessage,
-            controlCommandIdHex: canonicalId,
-            targetKey,
-          };
+          throw new Error(receipt.outcome.safeMessage);
         }
 
         const rejectedEntry: TrackedCommandEntry<TAction> = {
           controlCommandIdHex: canonicalId,
           targetKey,
-          action: request.action,
+          action,
           state: "REJECTED",
           reconcileResolution: "REJECTED",
           safeToIssueFreshCommand: true,
@@ -484,16 +525,20 @@ export class ControlCommandReconciler<
         };
       }
 
-      const receiptIdHex =
-        typeof (receipt.outcome as { receiptIdHex?: unknown }).receiptIdHex ===
-        "string"
-          ? ((receipt.outcome as { receiptIdHex: string }).receiptIdHex ?? null)
-          : null;
+      if (expectedKind && (receipt.outcome as { kind?: string })?.kind !== expectedKind) {
+        // A status snapshot has no verb to resolve contradictory evidence.
+        binding = null;
+        throw new Error("Write receipt does not match the submitted action");
+      }
+      const receiptIdHex = (receipt.outcome as { receiptIdHex?: string }).receiptIdHex;
+      if (!receiptIdHex || !ID_HEX.test(receiptIdHex)) {
+        throw new Error("Write response is missing the receipt reference");
+      }
 
       const succeededEntry: TrackedCommandEntry<TAction> = {
         controlCommandIdHex: canonicalId,
         targetKey,
-        action: request.action,
+        action,
         state: "SUCCEEDED",
         reconcileResolution: "SUCCEEDED",
         safeToIssueFreshCommand: true,
@@ -513,207 +558,152 @@ export class ControlCommandReconciler<
         receipt,
       };
     } catch (err: unknown) {
+      if (this.epoch !== epoch) return unknown("Command context changed");
       const msg = extractErrorMessage(err);
-      this.markUnknownNeedsReconcile(
-        initialCmdId,
-        targetKey,
-        msg,
-        request.action,
-      );
-      return {
-        ok: false,
-        state: "UNKNOWN_NEEDS_RECONCILE",
-        code: "TRANSPORT_OUTCOME_UNKNOWN",
-        message: msg,
-        controlCommandIdHex: initialCmdId,
-        targetKey,
-      };
+      const pending = this.markUnknownNeedsReconcile(canonicalId, targetKey, msg, action,
+        binding === null || binding !== JSON.stringify(action));
+      // One read-only probe. The original ID stays fenced on a failed,
+      // missing, ambiguous, or unrelated reply. Never resend the action.
+      const status = await this.readStatus(canonicalId, { pending, binding });
+      if (this.epoch !== epoch) return unknown("Command context changed");
+      if (status.state === "SUCCEEDED" && status.receiptIdHex) {
+        return {
+          ok: true, state: "SUCCEEDED", controlCommandIdHex: canonicalId,
+          recovered: true, receiptIdHex: status.receiptIdHex, targetKey,
+        };
+      }
+      if (status.state === "REJECTED") {
+        return {
+          ok: false, state: "REJECTED", controlCommandIdHex: canonicalId,
+          code: status.failureCode ?? "COMMAND_REJECTED",
+          message: status.failureMessage ?? "Command rejected", targetKey,
+        };
+      }
+      return unknown(msg);
     }
   }
 
-  /**
-   * Queries authoritative `getControlCommandStatus(controlCommandIdHex)` to reconcile
-   * an `UNKNOWN_NEEDS_RECONCILE` command:
-   * - `"succeeded" | "committed"` -> `"SUCCEEDED"` (clears unknown lock)
-   * - `"failed" | "rejected"` -> `"REJECTED"` (clears unknown lock)
-   * - `"not_found"` -> clears unknown lock and marks `"SAFE_TO_ISSUE_FRESH_COMMAND"`
-   * - `"pending" | "in_flight"` -> remains `"UNKNOWN_NEEDS_RECONCILE"` (lock stays active)
-   */
+  /** A missing record cannot clear a lock because the status ledger is bounded. */
   public async reconcile(
     controlCommandIdHex: string,
   ): Promise<CommandReconcileResult> {
-    const canonicalId = this.resolveCanonicalId(controlCommandIdHex);
+    return this.readStatus(controlCommandIdHex);
+  }
+
+  private async readStatus(
+    controlCommandIdHex: string,
+    automatic?: { pending: TrackedCommandEntry<TAction>; binding: string | null },
+  ): Promise<CommandReconcileResult> {
+    const epoch = this.epoch;
+    const canonicalId = controlCommandIdHex.toLowerCase();
     const existing = this.entries.get(canonicalId);
     const targetKey = existing?.targetKey ?? `reconcile:${canonicalId}`;
+    if (existing && existing.state !== "UNKNOWN_NEEDS_RECONCILE") {
+      return reconciliationResult(existing);
+    }
 
-    let rawState = "unknown";
-    let receiptIdHex: string | null = existing?.receiptIdHex ?? null;
+    let state: CommandReconcileResult["state"] = "UNKNOWN_NEEDS_RECONCILE";
+    let receiptIdHex: string | null = null;
     let failureCode: string | null = null;
     let failureMessage: string | null = null;
-
     try {
       const response = await this.statusTransport(canonicalId);
-      if (isFullStatusReceipt(response)) {
-        const outcome = response.outcome;
-        if (outcome.kind === "command_status_queried") {
-          rawState = outcome.state.trim().toLowerCase();
-          receiptIdHex = outcome.receiptIdHex ?? receiptIdHex;
-          failureCode = outcome.failureCode;
-          failureMessage = outcome.failureSafeMessage;
-        } else if (outcome.kind === "failure") {
-          if (outcome.code.trim().toUpperCase() === "NOT_FOUND") {
-            rawState = "not_found";
-          } else {
-            rawState = "pending";
-            failureCode = outcome.code;
-            failureMessage = outcome.safeMessage;
-          }
-        } else {
-          rawState = "pending";
-        }
+      // The outer ID belongs to the read. Only the nested snapshot
+      // identifies the write. A failed read says nothing about the write.
+      const full = isFullStatusReceipt(response);
+      const status = full ? response.outcome : response;
+      if ("kind" in status && status.kind === "failure") {
+        failureCode = status.code;
+        failureMessage = status.safeMessage;
+      } else if (!("state" in status)) {
+        throw new Error("Expected a command status snapshot");
       } else {
-        rawState = response.state.trim().toLowerCase();
-        receiptIdHex = response.receiptIdHex ?? receiptIdHex;
-        failureCode = response.failureCode ?? null;
-        failureMessage = response.failureSafeMessage ?? null;
+        const target = controlTargetId(existing?.action);
+        const scope = (existing?.action as { scope?: string } | null)?.scope;
+        const actualScope = status.scope?.toLowerCase().replace(/^control_scope_/, "").replaceAll("_", "-");
+        if (status.controlCommandIdHex?.toLowerCase() !== canonicalId ||
+            (target && (full || status.targetIdHex) && target !== status.targetIdHex?.toLowerCase()) ||
+            (scope && (full || status.scope) && scope !== actualScope)) {
+          throw new Error("Command status does not match the submitted command");
+        }
+
+        const raw = status.state.trim().toLowerCase().replace(/^control_command_lifecycle_state_/, "");
+        failureCode = status.failureCode ?? null;
+        failureMessage = status.failureSafeMessage ?? null;
+        if (["completed", "succeeded", "committed"].includes(raw) && !failureCode &&
+            status.receiptIdHex && ID_HEX.test(status.receiptIdHex)) {
+          state = "SUCCEEDED";
+          receiptIdHex = status.receiptIdHex;
+          failureMessage = null;
+        } else if (["rejected", "failed"].includes(raw) &&
+            (!full || (failureCode && !status.receiptIdHex)) &&
+            !isTransportAmbiguousFailure({
+              kind: "failure", code: failureCode ?? "", retry: status.failureRetry ?? "",
+              safeMessage: failureMessage ?? "",
+            })) {
+          state = "REJECTED";
+          failureCode ??= "COMMAND_REJECTED";
+          failureMessage ??= "Authoritative status reported rejection";
+        } else {
+          failureMessage ??= `Command remains unresolved (${raw})`;
+        }
       }
     } catch (err: unknown) {
-      const msg = extractErrorMessage(err);
-      this.markUnknownNeedsReconcile(
-        canonicalId,
-        targetKey,
-        msg,
-        existing?.action ?? null,
-      );
-      return {
-        controlCommandIdHex: canonicalId,
-        targetKey,
-        state: "UNKNOWN_NEEDS_RECONCILE",
-        resolution: "UNKNOWN_NEEDS_RECONCILE",
-        safeToIssueFreshCommand: false,
-        receiptIdHex,
-        failureCode: "TRANSPORT_OUTCOME_UNKNOWN",
-        failureMessage: msg,
-      };
+      failureCode = "TRANSPORT_OUTCOME_UNKNOWN";
+      failureMessage = extractErrorMessage(err);
     }
 
-    const updatedAt = this.nowMs();
-    const clearTargetLock = (): void => {
-      if (this.unknownLockByTargetKey.get(targetKey) === canonicalId) {
-        this.unknownLockByTargetKey.delete(targetKey);
-      }
-    };
-
-    if (rawState === "succeeded" || rawState === "committed") {
-      clearTargetLock();
-      const next: TrackedCommandEntry<TAction> = {
-        controlCommandIdHex: canonicalId,
-        targetKey,
-        action: existing?.action ?? null,
-        state: "SUCCEEDED",
-        reconcileResolution: "SUCCEEDED",
-        safeToIssueFreshCommand: true,
-        receiptHex: existing?.receiptHex ?? null,
-        receiptIdHex,
-        failureCode: null,
-        failureMessage: null,
-        createdAtMs: existing?.createdAtMs ?? updatedAt,
-        updatedAtMs: updatedAt,
-      };
-      this.entries.set(canonicalId, next);
+    if (epoch !== this.epoch) {
       return {
-        controlCommandIdHex: canonicalId,
-        targetKey,
-        state: "SUCCEEDED",
-        resolution: "SUCCEEDED",
-        safeToIssueFreshCommand: true,
-        receiptIdHex,
-        failureCode: null,
-        failureMessage: null,
+        controlCommandIdHex: canonicalId, targetKey,
+        state: "UNKNOWN_NEEDS_RECONCILE", resolution: "UNKNOWN_NEEDS_RECONCILE",
+        safeToIssueFreshCommand: false, receiptIdHex: null, failureCode: null, failureMessage: null,
       };
     }
-
-    if (rawState === "failed" || rawState === "rejected") {
-      clearTargetLock();
-      const next: TrackedCommandEntry<TAction> = {
-        controlCommandIdHex: canonicalId,
-        targetKey,
-        action: existing?.action ?? null,
-        state: "REJECTED",
-        reconcileResolution: "REJECTED",
-        safeToIssueFreshCommand: true,
-        receiptHex: existing?.receiptHex ?? null,
-        receiptIdHex,
-        failureCode: failureCode ?? "COMMAND_REJECTED",
-        failureMessage: failureMessage ?? "Authoritative status reported rejected",
-        createdAtMs: existing?.createdAtMs ?? updatedAt,
-        updatedAtMs: updatedAt,
-      };
-      this.entries.set(canonicalId, next);
-      return {
-        controlCommandIdHex: canonicalId,
-        targetKey,
-        state: "REJECTED",
-        resolution: "REJECTED",
-        safeToIssueFreshCommand: true,
-        receiptIdHex,
-        failureCode: next.failureCode,
-        failureMessage: next.failureMessage,
-      };
+    const current = this.entries.get(canonicalId);
+    // The wire status has no command digest. An external ID could belong to
+    // an earlier verb on the very same target. Only an explicit lookup may
+    // report its status. Never infer the outcome of this write from it.
+    if (automatic && (automatic.binding === null || automatic.pending !== current ||
+        JSON.stringify(current.action) !== automatic.binding)) {
+      return reconciliationResult(automatic.pending);
     }
-
-    if (rawState === "not_found") {
-      clearTargetLock();
-      const next: TrackedCommandEntry<TAction> = {
-        controlCommandIdHex: canonicalId,
-        targetKey,
-        action: existing?.action ?? null,
-        state: "REJECTED",
-        reconcileResolution: SAFE_TO_ISSUE_FRESH_COMMAND,
-        safeToIssueFreshCommand: true,
-        receiptHex: existing?.receiptHex ?? null,
-        receiptIdHex: null,
-        failureCode: "NOT_FOUND",
-        failureMessage:
-          "Command never reached durable authority; safe to issue fresh command",
-        createdAtMs: existing?.createdAtMs ?? updatedAt,
-        updatedAtMs: updatedAt,
-      };
-      this.entries.set(canonicalId, next);
-      return {
-        controlCommandIdHex: canonicalId,
-        targetKey,
-        state: "REJECTED",
-        resolution: SAFE_TO_ISSUE_FRESH_COMMAND,
-        safeToIssueFreshCommand: true,
-        receiptIdHex: null,
-        failureCode: "NOT_FOUND",
-        failureMessage: next.failureMessage,
-      };
+    // An older query cannot undo a terminal result or reopen a newer write.
+    if (current && current.state !== "UNKNOWN_NEEDS_RECONCILE") {
+      return reconciliationResult(current);
     }
-
-    // "pending" | "in_flight" | any non-terminal state remains UNKNOWN_NEEDS_RECONCILE.
-    this.markUnknownNeedsReconcile(
-      canonicalId,
-      targetKey,
-      failureMessage ?? `Command remains ${rawState} on authority`,
-      existing?.action ?? null,
-    );
-    return {
+    const updatedAtMs = this.nowMs();
+    const next: TrackedCommandEntry<TAction> = {
       controlCommandIdHex: canonicalId,
       targetKey,
-      state: "UNKNOWN_NEEDS_RECONCILE",
-      resolution: "UNKNOWN_NEEDS_RECONCILE",
-      safeToIssueFreshCommand: false,
+      action: existing?.action ?? null,
+      state,
+      reconcileResolution: state,
+      safeToIssueFreshCommand: state !== "UNKNOWN_NEEDS_RECONCILE",
+      receiptHex: existing?.receiptHex ?? null,
       receiptIdHex,
       failureCode,
       failureMessage,
+      createdAtMs: existing?.createdAtMs ?? updatedAtMs,
+      updatedAtMs,
     };
+    if (current?.unbound) {
+      return { ...reconciliationResult(next), resolution: "UNKNOWN_NEEDS_RECONCILE", safeToIssueFreshCommand: false };
+    }
+    if (!existing || current) {
+      this.entries.set(canonicalId, next);
+      if (state === "UNKNOWN_NEEDS_RECONCILE") {
+        this.unknownLockByTargetKey.set(targetKey, canonicalId);
+      } else if (this.unknownLockByTargetKey.get(targetKey) === canonicalId) {
+        this.unknownLockByTargetKey.delete(targetKey);
+      }
+    }
+    return reconciliationResult(next);
   }
 
   public clearAll(): void {
+    this.epoch += 1;
     this.entries.clear();
-    this.aliasToCanonicalId.clear();
     this.unknownLockByTargetKey.clear();
   }
 }

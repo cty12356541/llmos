@@ -85,7 +85,7 @@ use llmos_desktop_lib::ipc::{
     build_list_topics, build_list_workspaces, build_poll_desktop_watermark_events,
     build_preview_control_blast_radius, build_query_control_command_status, dispatch_app_state,
     inspect_notification_core, inspect_search_core, query_search_candidates_core,
-    submit_control_with_id_core,
+    submit_control_from_desktop, submit_control_with_id_core,
 };
 
 static NEXT_HARNESS_ID: AtomicU64 = AtomicU64::new(1);
@@ -1622,6 +1622,123 @@ async fn inspect_search_0x1f_fail_closed_inspect_notification_and_application_li
         uninstalled.outcome,
         OutcomeDto::ApplicationUninstalled { .. }
     ));
+}
+
+#[tokio::test]
+async fn desktop_preallocated_id_survives_lost_ack_replay_and_cas_rejection() {
+    let h = SymmetryHarness::spawn("cmd-id");
+    let action = |revision| ControlAction::ScopedOperation {
+        scope: "task-group".to_owned(),
+        verb: "pause".to_owned(),
+        target_id_hex: "21".repeat(16),
+        expected_revision: revision,
+        throttle_percent: None,
+        reason: "Pause group from desktop".to_owned(),
+    };
+    let submit = |id, revision| submit_control_from_desktop(&h.app_state, action(revision), id);
+    let query = |id| {
+        dispatch_app_state(
+            &h.app_state,
+            build_query_control_command_status(id).unwrap(),
+        )
+    };
+    for invalid in ["", "abc", "gggggggggggggggggggggggggggggggg"] {
+        let error = submit(Some(invalid), 2).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Config);
+    }
+    let id = "ab".repeat(16);
+    let upper = id.to_uppercase();
+    let first = submit(Some(&upper), 2).await.unwrap();
+    assert_eq!(first.control_command_id_hex, id);
+    let OutcomeDto::OperationPaused { receipt_id_hex } = &first.outcome else {
+        panic!("expected one applied pause");
+    };
+
+    // Act as a client which lost the ACK. Only the preallocated ID is
+    // available to build this read. A read has its own outer command ID.
+    let status = query(&id).await.unwrap();
+    assert_ne!(status.control_command_id_hex, id);
+    assert!(matches!(
+        status.outcome,
+        OutcomeDto::CommandStatusQueried {
+            control_command_id_hex, state, receipt_id_hex: Some(rid), target_id_hex, ..
+        } if control_command_id_hex == id && state == "CONTROL_COMMAND_LIFECYCLE_STATE_COMPLETED"
+            && &rid == receipt_id_hex && target_id_hex == "21".repeat(16)
+    ));
+    let replay = submit(Some(&id), 2).await.unwrap();
+    assert_eq!(replay.receipt_hex, first.receipt_hex);
+    let other = "ac".repeat(16);
+    let rejected = submit(Some(&other), 2).await.unwrap();
+    assert_eq!(rejected.control_command_id_hex, other);
+    assert!(matches!(rejected.outcome, OutcomeDto::Failure { .. }));
+    assert!(matches!(
+        query(&other).await.unwrap().outcome,
+        OutcomeDto::CommandStatusQueried {
+            control_command_id_hex, state, failure_code: Some(code), ..
+        } if control_command_id_hex == other && state == "CONTROL_COMMAND_LIFECYCLE_STATE_REJECTED"
+            && code == "SABI_ERROR_CODE_CONFLICT"
+    ));
+    assert!(matches!(
+        query(&"ad".repeat(16)).await.unwrap().outcome,
+        OutcomeDto::Failure { code, .. } if code == "SABI_ERROR_CODE_NOT_FOUND"
+    ));
+    // An explicit new command at generation 3 proves replay did not
+    // advance the generation a second time. Omitted IDs remain supported.
+    let legacy = submit(None, 3).await.unwrap();
+    assert_ne!(legacy.control_command_id_hex, id);
+    assert!(matches!(legacy.outcome, OutcomeDto::OperationPaused { .. }));
+}
+
+#[tokio::test]
+async fn desktop_rejects_rebinding_an_existing_id_and_preserves_the_original_receipt() {
+    let h = SymmetryHarness::spawn("cmd-bind");
+    let id = "ca".repeat(16);
+    let action =
+        |verb: &str, target: &str, revision, reason: &str| ControlAction::ScopedOperation {
+            scope: "task-group".to_owned(),
+            verb: verb.to_owned(),
+            target_id_hex: target.repeat(16),
+            expected_revision: revision,
+            throttle_percent: None,
+            reason: reason.to_owned(),
+        };
+    let submit = |command| submit_control_from_desktop(&h.app_state, command, Some(&id));
+    let original = submit(action("pause", "21", 2, "hold")).await.unwrap();
+    let OutcomeDto::OperationPaused {
+        receipt_id_hex: expected,
+    } = &original.outcome
+    else {
+        panic!("first pause must be applied");
+    };
+    for changed in [
+        action("resume", "21", 2, "hold"),
+        action("pause", "22", 2, "hold"),
+        action("pause", "21", 3, "hold"),
+        action("pause", "21", 2, "amended"),
+    ] {
+        let denied = submit(changed).await.unwrap();
+        assert_eq!(denied.control_command_id_hex, id);
+        assert!(matches!(
+            denied.outcome,
+            OutcomeDto::Failure { code, retry, .. }
+                if code == "SABI_ERROR_CODE_CONFLICT" && retry == "RETRY_DIRECTIVE_DO_NOT_RETRY"
+        ));
+    }
+    let status = dispatch_app_state(
+        &h.app_state,
+        build_query_control_command_status(&id).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        status.outcome,
+        OutcomeDto::CommandStatusQueried {
+            control_command_id_hex, state, receipt_id_hex: Some(rid), target_id_hex, failure_code: None, ..
+        } if control_command_id_hex == id && state == "CONTROL_COMMAND_LIFECYCLE_STATE_COMPLETED"
+            && &rid == expected && target_id_hex == "21".repeat(16)
+    ));
+    let replay = submit(action("pause", "21", 2, "hold")).await.unwrap();
+    assert_eq!(replay.receipt_hex, original.receipt_hex);
 }
 
 #[tokio::test]

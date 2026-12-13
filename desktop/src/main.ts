@@ -1,7 +1,7 @@
 import "./style.css";
 
 import type { WorkstationTaskRowInput } from "./compositor";
-import { formatTaskbarClock, type InstalledApplicationEntry } from "./dock";
+import { computeLauncherAppVerbs, formatTaskbarClock, type InstalledApplicationEntry } from "./dock";
 import {
   assistIntentWithKeyPool,
   compositorGetSnapshot,
@@ -33,6 +33,7 @@ import {
 import type { MetricFamily, RecoveryDomainId } from "./openmetrics";
 import { familyDomain, parseOpenMetricsText } from "./openmetrics";
 import type {
+  CompositorSnapshotDto,
   ConfigDto,
   ControlActionInput,
   FactCheckDto,
@@ -53,8 +54,9 @@ import {
   sameViewOwner,
 } from "./workstation-identity";
 import { createTrustedUiSuite } from "./trusted-ui";
+import { WorkstationCommands, withTaskActivity, workstationContextKey } from "./workstation-commands";
 import { createWorkstationA11yI18nSuiteController } from "./a11y";
-import type { WorkstationStatusState } from "./ui";
+import { CANONICAL_TASK_STATES } from "./ui";
 import { bindOmnibarToCompositor } from "./views/omnibar";
 import { createSystemControlCenterController } from "./views/control-center";
 import { NotificationCenterController } from "./views/notifications";
@@ -1254,7 +1256,7 @@ function parityWriteCard(): HTMLElement {
   return panel;
 }
 
-function configView(initial: ConfigDto, onSaved: (saved: ConfigDto) => void): HTMLElement {
+function configView(initial: ConfigDto, onSaving: () => void, onSaved: (saved?: ConfigDto) => void): HTMLElement {
   const panel = el("section", { className: "card" });
   panel.append(el("h3", { text: "连接配置(会话级;来自环境变量可覆盖)" }));
   panel.append(
@@ -1295,6 +1297,7 @@ function configView(initial: ConfigDto, onSaved: (saved: ConfigDto) => void): HT
   save.addEventListener("click", () => {
     errorBox.replaceChildren();
     save.disabled = true;
+    onSaving();
     setConfig({
       socketPath: socket.input.value.trim() || null,
       principalHex: principal.input.value.trim() || null,
@@ -1307,8 +1310,10 @@ function configView(initial: ConfigDto, onSaved: (saved: ConfigDto) => void): HT
       .then((saved) => {
         status.textContent = `配置来源:${saved.source}(已保存)`;
         onSaved(saved);
+      }, (error: unknown) => {
+        showError(errorBox, error);
+        onSaved();
       })
-      .catch((error: unknown) => showError(errorBox, error))
       .finally(() => { save.disabled = false; });
   });
   panel.append(
@@ -1619,35 +1624,20 @@ function fallbackOfflineConfig(): ConfigDto {
 function mapTaskSummaryToWorkstationRow(
   summary: TaskSummaryDto,
   index: number,
+  workspaceIdHex: string,
+  english: boolean,
 ): WorkstationTaskRowInput {
-  const norm = summary.taskState.trim().toUpperCase();
-  let status: WorkstationStatusState = "RUNNING";
-  let isTerminal = false;
-  let pendingApproval = false;
-  if (norm === "COMPLETED") {
-    status = "COMPLETED";
-    isTerminal = true;
-  } else if (norm === "FAILED") {
-    status = "FAILED";
-    isTerminal = true;
-  } else if (norm === "CANCELLED") {
-    status = "CANCELLED";
-    isTerminal = true;
-  } else if (norm === "SUSPENDED" || norm === "PAUSED") {
-    status = "SUSPENDED";
-  } else if (norm === "WAITING_CONSENT") {
-    status = "WAITING_CONSENT";
-    pendingApproval = true;
-  } else if (norm === "WAITING_INPUT") {
-    status = "WAITING_INPUT";
-    pendingApproval = true;
-  } else if (norm === "QUARANTINED") {
-    status = "QUARANTINED";
-  }
+  const norm = summary.taskState?.trim().toUpperCase().replace(/^TASK_LIFECYCLE_STATE_/, "");
+  const status = norm === "PAUSED" ? "SUSPENDED" :
+    norm === "DRAFT" ? "DRAFT" : CANONICAL_TASK_STATES.find((state) => state === norm) ?? "UNKNOWN";
+  const isTerminal = ["COMPLETED", "FAILED", "CANCELLED"].includes(status);
 
   return {
     taskId: summary.taskIdHex,
-    title: `工作站任务 #${index + 1}`,
+    applicationIdHex: summary.applicationIdHex,
+    installationGeneration: summary.installationGeneration,
+    workspaceIdHex,
+    title: `${english ? "Task" : "工作站任务"} #${index + 1}`,
     status,
     actualUsage: 0,
     effectiveGrantedOrLeaseCap: 100,
@@ -1660,25 +1650,31 @@ function mapTaskSummaryToWorkstationRow(
     canResume: status === "SUSPENDED",
     canCancel: !isTerminal,
     isTerminal,
-    pendingApproval,
+    pendingApproval: status === "WAITING_CONSENT" || status === "WAITING_INPUT",
   };
 }
 
 function mapInstalledApplicationSummary(
   app: InstalledApplicationSummaryDto,
   index: number,
+  english: boolean,
 ): InstalledApplicationEntry {
+  const installed = Number.isSafeInteger(app.createdAtMs) && app.createdAtMs > 0 && app.createdAtMs <= 8.64e15
+    ? new Date(app.createdAtMs).toLocaleString(english ? "en-US" : "zh-CN") : undefined;
   const status =
     app.status === 2
       ? "DISABLED"
       : app.status === 3
         ? "UNINSTALLED"
-        : "ACTIVE";
+        : app.status === 1 ? "ACTIVE" : "UNAVAILABLE";
   return {
     applicationIdHex: app.applicationIdHex,
     installationIdHex: app.installationIdHex,
     packageIdHex: app.packageIdHex,
-    displayName: `已安装应用 #${index + 1}`,
+    displayName: `${english ? "Installed app" : "已安装应用"} #${index + 1}`,
+    installedAtLabel: installed,
+    versionLabel: Number.isSafeInteger(app.currentInstallationGeneration) && app.currentInstallationGeneration > 0
+      ? `${english ? "Installation generation" : "安装代次"} ${app.currentInstallationGeneration}` : undefined,
     status,
     installationGeneration: app.currentInstallationGeneration,
     expectedGenerationOrRevision: app.currentInstallationGeneration,
@@ -1739,7 +1735,8 @@ function storeCatalogView(controller: StoreCatalogController): HTMLElement {
 function buildL3DiagnosticInspectorLayout(
   config: ConfigDto,
   storeCatalogController: StoreCatalogController,
-  onConfigSaved: (saved: ConfigDto) => void,
+  onConfigSaving: () => void,
+  onConfigSaved: (saved?: ConfigDto) => void,
 ): HTMLElement {
   const layout = el("div", { className: "layout" });
   const sidebar = el("nav", { className: "sidebar" });
@@ -1819,7 +1816,7 @@ function buildL3DiagnosticInspectorLayout(
   const parity = el("div");
   parity.append(parityView(), parityWriteCard());
   register("parity", "一致性自检", parity);
-  register("config", "连接配置", configView(config, onConfigSaved));
+  register("config", "连接配置", configView(config, onConfigSaving, onConfigSaved));
   if (sidebar.firstElementChild instanceof HTMLElement) {
     sidebar.firstElementChild.classList.add("active");
   }
@@ -1846,6 +1843,23 @@ async function bootstrap(): Promise<void> {
   const initial = initialWorkstation(config, host);
   let hostGeneration = initial.initialSessionGeneration;
   let pendingTransition = Promise.resolve();
+  let changingConfig = false;
+  let ownerEpoch = 0;
+  let layoutRequest = 0;
+  let layoutTail = Promise.resolve<number | null>(null);
+  const pendingLayouts = new Map<string, {
+    epoch: number; mode: CompositorSnapshotDto["layoutMode"]; base: number; expected: number;
+  }>();
+  function matchesLayout(snapshot: CompositorSnapshotDto, mode: CompositorSnapshotDto["layoutMode"], revision: number): boolean {
+    return snapshot.layoutMode === mode && snapshot.activeWorkspace.layoutMode === mode &&
+      snapshot.activeWorkspace.revision === revision && snapshot.workspaces.some((ws) =>
+        ws.workspaceIdHex === snapshot.activeWorkspace.workspaceIdHex && ws.layoutMode === mode && ws.revision === revision);
+  }
+  function invalidateOwner(): void {
+    ownerEpoch++;
+    layoutTail = Promise.resolve(null);
+  }
+  let commands: WorkstationCommands;
   const compositor = new HostWorkstation({
     viewportWidth: window.innerWidth || 1440,
     viewportHeight: window.innerHeight || 900,
@@ -1856,49 +1870,13 @@ async function bootstrap(): Promise<void> {
       l3TopologyTag: "LOCAL_SINGLE_NODE",
     },
     clockText: formatTaskbarClock(new Date()),
+    commandReconcilerOptions: {
+      getControlCommandStatus: (id) => commands.readStatus(id),
+    },
     callbacks: {
-      onDisableApplication: (target) => {
-        void compositor.commandReconciler.dispatch({
-          action: {
-            action: "disable-application",
-            targetIdHex: target.installationIdHex,
-            expectedRevision: target.expectedGenerationOrRevision ?? 1,
-            scope: "application",
-            reason: "Disabled from workstation launcher",
-          },
-        });
-      },
-      onUninstallApplication: (target) => {
-        void compositor.commandReconciler.dispatch({
-          action: {
-            action: "uninstall-application",
-            targetIdHex: target.installationIdHex,
-            expectedRevision: target.expectedGenerationOrRevision ?? 1,
-            scope: "application",
-            reason: "Uninstalled from workstation launcher",
-          },
-        });
-      },
-      onTaskVerb: (taskId, verb) => {
-        if (!HEX32.test(taskId)) {
-          return;
-        }
-        const actionKind =
-          verb === "pause"
-            ? "pause-operation"
-            : verb === "resume"
-              ? "resume-operation"
-              : "cancel-operation";
-        void compositor.commandReconciler.dispatch({
-          action: {
-            action: actionKind,
-            targetIdHex: taskId.toLowerCase(),
-            expectedRevision: 1,
-            scope: "task",
-            reason: `Requested ${verb} from workstation task pane`,
-          },
-        });
-      },
+      onDisableApplication: (target) => void commands.application(target, "disable-application"),
+      onUninstallApplication: (target) => void commands.application(target, "uninstall-application"),
+      onTaskVerb: (_taskId, verb, row) => void commands.task(row, verb),
       onSessionTransition: (nextState, generation) => {
         trustedUi.syncSession(nextState, generation);
         // Local user switches also emit ACTIVE. Only a confirmed activation
@@ -1917,19 +1895,99 @@ async function bootstrap(): Promise<void> {
           .catch(() => { hostGeneration = undefined; });
       },
       onLayoutModeChanged: (mode) => {
-        if (!backendOnline) {
-          return;
-        }
-        void compositorSetLayout({
-          layoutMode: mode,
-          viewportWidth: window.innerWidth || 1440,
-          viewportHeight: window.innerHeight || 900,
-        }).catch(() => undefined);
+        if (!backendOnline || changingConfig) return;
+        const epoch = ownerEpoch;
+        const request = ++layoutRequest;
+        // Serialize host layout changes. A superseded acknowledgement may
+        // supply the next CAS base, but must not replace the visible layout.
+        layoutTail = layoutTail.then(async (previous) => {
+          if (epoch !== ownerEpoch || request !== layoutRequest) return previous;
+          const view = compositor.getSnapshot();
+          const workspace = view.workspaces.find((ws) => ws.workspaceIdHex === view.activeWorkspaceIdHex);
+          const before = await readHost();
+          if (epoch !== ownerEpoch || request !== layoutRequest) return previous;
+          if (!before || !workspace || workspace.layoutMode !== mode ||
+              before.activeWorkspace.revision !== (previous ?? workspace.revision)) return null;
+          const expected = before.activeWorkspace.revision + Number(before.activeWorkspace.layoutMode !== mode);
+          const key = workstationContextKey(config, view);
+          pendingLayouts.set(key, { epoch, mode, base: workspace.revision, expected });
+          const reply = await compositorSetLayout({
+            layoutMode: mode, viewportWidth: window.innerWidth || 1440, viewportHeight: window.innerHeight || 900,
+          });
+          if (epoch !== ownerEpoch) return null;
+          if (reply.sessionGeneration !== before.sessionGeneration || !ownsDesktopLists(config, reply, view) ||
+              !matchesLayout(reply, mode, expected)) {
+            pendingLayouts.delete(key);
+            return null;
+          }
+          const live = await readHost();
+          if (epoch !== ownerEpoch) return null;
+          pendingLayouts.delete(key);
+          if (!live || !matchesLayout(live, mode, expected)) return null;
+          if (request === layoutRequest) compositor.acknowledgeLayout(live.activeWorkspace, workspace.revision);
+          return expected;
+        }).catch(() => null);
       },
     },
   }, initial.initialPrincipal || (host && host.sessionState !== "ACTIVE") ? confirmActivation : undefined);
 
   const initialCompSnap = compositor.getSnapshot();
+  async function readHost() {
+    const epoch = ownerEpoch;
+    const view = compositor.getSnapshot();
+    if (changingConfig || !initial.initialPrincipal || hostGeneration === undefined ||
+        !sameViewOwner(view, initialCompSnap) || view.sessionState !== "ACTIVE") return null;
+    const [connection, shell] = await Promise.all([getConfig(), compositorGetSnapshot(false)]);
+    if (epoch !== ownerEpoch || connection.socketPath !== config.socketPath || connection.keyFile !== config.keyFile ||
+        shell.sessionGeneration !== hostGeneration || !ownsDesktopLists(connection, shell, view)) return null;
+    return shell;
+  }
+  async function readOwner(): Promise<number | null> {
+    const epoch = ownerEpoch;
+    // An acknowledgement may land while a list or receipt is being checked.
+    // Retry the read only for a newer local layout action in this same view.
+    while (epoch === ownerEpoch) {
+      const pending = layoutTail;
+      await pending;
+      if (pending !== layoutTail) continue;
+      const shell = await readHost();
+      if (pending !== layoutTail) continue;
+      const view = compositor.getSnapshot();
+      const workspace = view.workspaces.find((row) => row.workspaceIdHex === view.activeWorkspaceIdHex);
+      if (!shell || !workspace || epoch !== ownerEpoch) return null;
+      const key = workstationContextKey(config, view);
+      const interrupted = pendingLayouts.get(key);
+      if (interrupted && interrupted.epoch !== epoch) {
+        // A local transition invalidated the reply, not necessarily the host
+        // mutation. Only the fresh, verified snapshot may confirm its exact result.
+        pendingLayouts.delete(key);
+        if (workspace.revision !== interrupted.base ||
+            !matchesLayout(shell, interrupted.mode, interrupted.expected) ||
+            !compositor.acknowledgeLayout(shell.activeWorkspace, interrupted.base)) return null;
+      } else if (workspace.revision !== shell.activeWorkspace.revision) return null;
+      return shell.sessionGeneration;
+    }
+    return null;
+  }
+  async function verifyRemoval(entry: InstalledApplicationEntry): Promise<boolean> {
+    const [{ outcome: apps }, { outcome: tasks }] = await Promise.all([listInstalledApplications(null), listTasks(null)]);
+    if (apps.kind !== "installed_applications_listed" || apps.truncated !== false || apps.nextCursorHex !== null ||
+        tasks.kind !== "tasks_listed" || tasks.truncated !== false || tasks.nextCursorHex !== null) return false;
+    const matches = apps.applications.filter((item) =>
+      item.packageIdHex.toLowerCase() === entry.packageIdHex?.toLowerCase() ||
+      (item.applicationIdHex.toLowerCase() === entry.applicationIdHex.toLowerCase() &&
+        item.installationIdHex.toLowerCase() === entry.installationIdHex.toLowerCase()));
+    if (matches.length !== 1) return false;
+    const app = mapInstalledApplicationSummary(matches[0], 0, false);
+    if (app.applicationIdHex !== entry.applicationIdHex || app.installationIdHex !== entry.installationIdHex ||
+        app.packageIdHex !== entry.packageIdHex || app.manifestDigestHex !== entry.manifestDigestHex ||
+        app.installationGeneration !== entry.installationGeneration || app.status !== entry.status) return false;
+    const rows = tasks.tasks.map((task, index) =>
+      mapTaskSummaryToWorkstationRow(task, index, initialCompSnap.activeWorkspaceIdHex, false));
+    return computeLauncherAppVerbs(withTaskActivity(app, rows, true)).canUninstall;
+  }
+  commands = new WorkstationCommands(compositor, async () => (await readOwner()) !== null, refreshLists,
+    document, verifyRemoval);
   function confirmActivation(from: "LOCKED" | "SUSPENDED"): Promise<boolean> {
     const confirmed = pendingTransition.then(async () => {
       const before = compositor.getSnapshot();
@@ -2052,7 +2110,18 @@ async function bootstrap(): Promise<void> {
   const l3DiagnosticLayout = buildL3DiagnosticInspectorLayout(
     config,
     storeCatalogController,
+    () => {
+      changingConfig = true;
+      invalidateOwner();
+      commands.deactivate();
+      clearLists();
+    },
     (saved) => {
+      changingConfig = false;
+      if (!saved) {
+        refreshLists();
+        return;
+      }
       if (configuredPrincipal(saved) !== configuredPrincipal(config) ||
           (configuredPrincipal(saved) && !initial.initialPrincipal)) {
         clearLists();
@@ -2103,34 +2172,47 @@ async function bootstrap(): Promise<void> {
   function refreshLists(): void {
     clearLists();
     const view = compositor.getSnapshot();
-    if (!initial.initialPrincipal || view.sessionState !== "ACTIVE" ||
+    if (changingConfig || !initial.initialPrincipal || view.sessionState !== "ACTIVE" ||
         !sameViewOwner(view, initialCompSnap)) return;
     const request = sequence;
     const current = () => request === sequence;
-    const readOwner = async () => {
-      const [connection, shell] = await Promise.all([getConfig(), compositorGetSnapshot(false)]);
-      if (connection.socketPath !== config.socketPath || connection.keyFile !== config.keyFile ||
-          shell.sessionGeneration !== hostGeneration || !ownsDesktopLists(connection, shell, view)) return null;
-      return shell.sessionGeneration;
-    };
-
     void pendingTransition.then(async () => {
       if (!current()) return;
-      const generation = await readOwner();
-      if (!current() || generation === null) return;
+      const generation = await readOwner().catch(() => null);
+      if (!current()) return;
+      if (generation === null) {
+        commands.deactivate();
+        return;
+      }
+      commands.activate(config);
+      let applications: InstalledApplicationEntry[] | undefined;
+      let completeApps = false;
+      let completeTasks = false;
+      const publishApplications = () => {
+        if (!applications || !current()) return;
+        const tasks = compositor.getSnapshot().tasks;
+        compositor.setInstalledApplications(applications.map((entry) =>
+          withTaskActivity(entry, tasks, completeApps && completeTasks)));
+      };
       void pollDesktopWatermarkEvents(0).catch(() => undefined);
       // Authenticated control receipts do not carry the UI ownership context.
       // Re-check the live connection and host on each independent reply.
       const stillOwned = async () => {
         if (!current()) return false;
         const owner = await readOwner().catch(() => null);
-        if (owner !== generation && current()) clearLists();
+        if (owner !== generation && current()) {
+          commands.deactivate();
+          clearLists();
+        }
         return owner === generation;
       };
       void listInstalledApplications(null).then(async ({ outcome }) => {
         if (outcome.kind !== "installed_applications_listed" || !(await stillOwned()) || !current()) return;
-        const mapped = outcome.applications.map(mapInstalledApplicationSummary);
-        compositor.setInstalledApplications(mapped);
+        const mapped = outcome.applications.map((app, index) =>
+          mapInstalledApplicationSummary(app, index, view.locale === "en-US"));
+        applications = mapped;
+        completeApps = outcome.truncated === false && outcome.nextCursorHex === null;
+        publishApplications();
         if (!current()) return;
         omnibarController.setCatalog(
           mapped
@@ -2146,7 +2228,10 @@ async function bootstrap(): Promise<void> {
       }).catch(() => undefined);
       void listTasks(null).then(async ({ outcome }) => {
         if (outcome.kind !== "tasks_listed" || !(await stillOwned()) || !current()) return;
-        compositor.setTasks(outcome.tasks.map(mapTaskSummaryToWorkstationRow));
+        compositor.setTasks(outcome.tasks.map((task, index) =>
+          mapTaskSummaryToWorkstationRow(task, index, view.activeWorkspaceIdHex, view.locale === "en-US")));
+        completeTasks = outcome.truncated === false && outcome.nextCursorHex === null;
+        publishApplications();
       }).catch(() => undefined);
     }).catch(() => undefined);
   }
@@ -2154,8 +2239,17 @@ async function bootstrap(): Promise<void> {
   if (backendOnline) {
     compositor.subscribe((snap) => {
       if (observed.sessionState === snap.sessionState &&
-          observed.sessionGeneration === snap.sessionGeneration && sameViewOwner(observed, snap)) return;
+          observed.sessionGeneration === snap.sessionGeneration && sameViewOwner(observed, snap)) {
+        if (observed.locale !== snap.locale) {
+          observed = snap;
+          commands.render();
+        }
+        return;
+      }
       observed = snap;
+      invalidateOwner();
+      if (snap.sessionState === "CLOSED") pendingLayouts.clear();
+      commands.deactivate(snap.sessionState === "CLOSED");
       refreshLists();
     });
     refreshLists();

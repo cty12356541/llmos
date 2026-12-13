@@ -134,12 +134,29 @@ resource 域目录逐族在场(夹具上全 0);每域卡片页脚有 receipt hex
 `system-control-cli <plain_socket> export-metrics` 输出的 `RECEIPT`
 hex 一致。
 
+## 工作站操作与断线查证
+
+暂停、恢复和取消已有任务前，工作站会核对目标及当前版本。停用或卸载使用已安装的包和安装代次。确认卸载后还会重查安装信息和活动任务。应用或任务列表不完整时，卸载保持不可用。
+
+看到「结果待查，请勿重复提交」时，选择「查询结果」。工作站只查询原命令号，同一目标暂时不能再提交。若查无记录，仍须核实实际结果。锁定、换人或切换连接时隐藏待查项，回到原工作区并重新核验后才恢复。关闭会话或重启会丢失本页记录。命令面板中的新任务提案仍是预览。
+
+从仓库根运行组件与浏览器复验。最后一步需要把环境变量 `CHROME` 设为本地 Chromium 或 chrome-headless-shell 的可执行文件路径。
+
+```sh
+npm --prefix desktop ci --ignore-scripts
+npm --prefix desktop test
+npm --prefix desktop run build
+node desktop/scripts/verify-workstation-commands.mjs
+```
+
+浏览器脚本使用实际前端和模拟宿主。连接、命令回执与重连的原生测试范围见[控制命令复验](../docs/evidence/stage-d/d-ipc-002-command-ownership-20261213.md)。
+
 ## 授权控制动作(W32-B 写入半)
 
 - **动作面**:恢复告警 `ack`/`resume`(artifact/semantic/resource 三域)
   与操作控制 `pause`/`resume`/`cancel`/`kill`/`throttle`/`reclaim`,
   全部经后端 `submit_control` 单一入口:动作 → 真实 `ControlCommand`
-  (§25.3 命令身份在派发时由 /dev/urandom 新生成)→ ADR-0011 认证入口。
+  经 ADR-0011 认证派发。工作站在调用前分配 §25.3 命令号。未传号的旧调用由宿主分配。
   CAS 预期取自 inspect 状态(告警行的 `total_failures`;操作目标的
   generation/revision,进程可先经「进程查询」读取)。
 - **Receipt 展示**:每个动作按类型渲染(acknowledged/resumed/

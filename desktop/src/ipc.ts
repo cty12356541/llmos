@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 
 import {
   MAX_DESKTOP_WATERMARK_EVENT_LIMIT,
+  MUTATION_OUTCOME_KINDS,
+  STAGE_D_MUTATION_OUTCOME_KINDS,
   MAX_SYSTEM_CONTROL_ENUM_LIMIT,
   SEARCH_NON_AUTHORITATIVE_RESTRICTIONS_ALL,
   type AnyControlActionInput,
@@ -26,7 +28,6 @@ import {
   type ReceiptDto,
   type RectPxDto,
   type SettingsDomainKindDto,
-  type StageDControlActionInput,
   type StageDEnumOutcomeDto,
   type StageDMutationOutcomeDto,
   type SurfacesPresentationDto,
@@ -489,10 +490,42 @@ export async function previewControlBlastRadius(
   });
 }
 
+// Earlier native mutation/failure variants have snake_case fields inside
+// the camelCase receipt. Keep IPC compatibility without changing opaque
+// identifiers or the signed/encoded receipt bytes.
+function normalizeControlReply<O extends ExtendedOutcomeDto>(
+  receipt: TypedReceiptDto<O>,
+): TypedReceiptDto<O> {
+  const { outcome } = receipt;
+  const failure = outcome.kind === "failure";
+  if (!failure && !MUTATION_OUTCOME_KINDS.has(outcome.kind as OutcomeDto["kind"]) &&
+      !STAGE_D_MUTATION_OUTCOME_KINDS.has(outcome.kind as StageDMutationOutcomeDto["kind"])) {
+    return receipt;
+  }
+  const [native, canonical] = failure
+    ? ["safe_message", "safeMessage"] as const
+    : ["receipt_id_hex", "receiptIdHex"] as const;
+  const fields: Record<string, unknown> = { ...outcome };
+  if (Object.hasOwn(fields, native)) {
+    if (Object.hasOwn(fields, canonical) && fields[canonical] !== fields[native]) {
+      throw failClosedControlError("Conflicting fields in control reply");
+    }
+    fields[canonical] = fields[native];
+    delete fields[native];
+  }
+  if (typeof fields[canonical] !== "string") {
+    throw failClosedControlError("Missing control reply field");
+  }
+  return { ...receipt, outcome: fields as O };
+}
+
 export async function queryControlCommandStatus(
   targetCommandIdHex: string,
 ): Promise<StageDReadReceipt<"command_status_queried">> {
-  return invoke("query_control_command_status", { targetCommandIdHex });
+  const receipt = await invoke<StageDReadReceipt<"command_status_queried">>(
+    "query_control_command_status", { targetCommandIdHex },
+  );
+  return normalizeControlReply(receipt);
 }
 
 export const getControlCommandStatus = queryControlCommandStatus;
@@ -583,14 +616,20 @@ function normalizeControlAction(
 /** W32-B + Stage D 写路径唯一入口:授权动作 → 真实 ControlCommand → 认证 IPC。 */
 export async function submitControl(
   action: ControlActionInput,
+  controlCommandIdHex?: string,
 ): Promise<ReceiptDto>;
 export async function submitControl(
-  action: StageDControlActionInput,
+  action: AnyControlActionInput,
+  controlCommandIdHex?: string,
 ): Promise<TypedReceiptDto<OutcomeDto | StageDMutationOutcomeDto>>;
 export async function submitControl(
   action: AnyControlActionInput,
+  controlCommandIdHex?: string,
 ): Promise<TypedReceiptDto<OutcomeDto | StageDMutationOutcomeDto>> {
-  return invoke("submit_control", { action: normalizeControlAction(action) });
+  const receipt = await invoke<TypedReceiptDto<OutcomeDto | StageDMutationOutcomeDto>>(
+    "submit_control", { action: normalizeControlAction(action), controlCommandIdHex },
+  );
+  return normalizeControlReply(receipt);
 }
 
 /** 写路径一致性探针(pause-operation):同命令 GUI 认证入口 vs CLI plain 入口。 */

@@ -138,7 +138,9 @@ export interface WorkstationTaskRowInput {
   readonly title: string;
   readonly workspaceIdHex?: string;
   readonly workspaceName?: string;
-  readonly status: WorkstationStatusState;
+  readonly applicationIdHex?: string | null;
+  readonly installationGeneration?: number;
+  readonly status: WorkstationStatusState | "UNKNOWN";
   readonly actualUsage: number;
   readonly effectiveGrantedOrLeaseCap: number;
   readonly requestedCeiling: number;
@@ -282,6 +284,7 @@ export interface WorkstationCompositorCallbacks {
   readonly onTaskVerb?: (
     taskId: string,
     verb: "pause" | "resume" | "cancel",
+    row: WorkstationTaskRowInput,
   ) => void;
   readonly onDisableApplication?: (target: ApplicationMutationTarget) => void;
   readonly onUninstallApplication?: (target: ApplicationMutationTarget) => void;
@@ -427,7 +430,7 @@ const COMPOSITOR_COPY: Readonly<Record<WorkstationLocale, CompositorCopy>> = {
   },
 };
 
-const VALID_32_HEX = /^[0-9a-fA-F]{32}$/;
+const VALID_32_HEX = /^(?!0{32}$)[0-9a-fA-F]{32}$/;
 
 function escapeHtml(raw: string): string {
   return raw
@@ -682,30 +685,28 @@ function collectVisibleDomText(node: unknown, currentDisclosure: DisclosureLevel
   return (el.textContent ?? "").trim();
 }
 
-function resolveTaskRowAllowedVerbs(
+function taskHasControlBinding(task: WorkstationTaskRowInput): boolean {
+  return Boolean(task.status !== "UNKNOWN" && task.readBackingIdHex && VALID_32_HEX.test(task.readBackingIdHex) &&
+    task.taskId.toLowerCase() === task.readBackingIdHex.toLowerCase() &&
+    Number.isSafeInteger(task.expectedRevision) && task.expectedRevision! > 0);
+}
+
+export function resolveTaskRowAllowedVerbs(
   task: WorkstationTaskRowInput,
   locale: WorkstationLocale,
   disclosure: DisclosureLevel,
 ): readonly string[] {
-  const backingHex =
-    task.readBackingIdHex && VALID_32_HEX.test(task.readBackingIdHex)
-      ? task.readBackingIdHex
-      : "11111111111111111111111111111111";
-  const mappedState = task.isTerminal
-    ? "COMPLETED"
-    : task.status === "SUSPENDED"
-      ? "SUSPENDED"
-      : "RUNNING";
+  if (!taskHasControlBinding(task) || task.isTerminal) return [];
   const hasWriteIntent = Boolean(task.canPause || task.canResume || task.canCancel);
   const res = computeAllowedVerbs({
     domain: "task",
-    state: mappedState,
+    state: task.status,
     callerCapabilities: hasWriteIntent
       ? ["control:read", "control:write"]
       : ["control:read"],
     readBacking: {
-      targetIdHex: backingHex,
-      expectedGenerationOrRevision: task.expectedRevision ?? 1,
+      targetIdHex: task.readBackingIdHex!,
+      expectedGenerationOrRevision: task.expectedRevision!,
     },
     locale,
     disclosure,
@@ -784,6 +785,7 @@ export class WorkstationCompositor {
   };
 
   private mountedContainer: HTMLElement | null = null;
+  private commandFeedback: HTMLElement | null = null;
   private mountedRootEl: HTMLElement | null = null;
   private mountedDoc: Document | null = null;
   private l3DiagnosticElement: HTMLElement | null = null;
@@ -1149,6 +1151,12 @@ export class WorkstationCompositor {
     this.emitAndRefreshDom();
   }
 
+  public setCommandFeedback(element: HTMLElement | null): void {
+    if (this.commandFeedback === element) return;
+    this.commandFeedback = element;
+    this.emitAndRefreshDom();
+  }
+
   public setL3DiagnosticElement(element: HTMLElement | null): void {
     this.l3DiagnosticElement = element;
     this.emitAndRefreshDom();
@@ -1270,6 +1278,7 @@ export class WorkstationCompositor {
      ========================================================================== */
 
   public lockSession(): number {
+    this.commandFeedback = null;
     if (this.sessionState !== "LOCKED") {
       this.sessionState = "LOCKED";
       this.sessionGeneration += 1;
@@ -1306,6 +1315,7 @@ export class WorkstationCompositor {
   }
 
   public suspendSession(): number {
+    this.commandFeedback = null;
     if (this.sessionState !== "SUSPENDED" && this.sessionState !== "CLOSED") {
       this.sessionState = "SUSPENDED";
       this.sessionGeneration += 1;
@@ -1335,6 +1345,7 @@ export class WorkstationCompositor {
   }
 
   public closeSession(): number {
+    this.commandFeedback = null;
     if (this.sessionState !== "CLOSED") {
       this.sessionState = "CLOSED";
       this.sessionGeneration += 1;
@@ -1367,6 +1378,7 @@ export class WorkstationCompositor {
     },
   ): number {
     const currentRec = this.getActivePrincipalSession();
+    this.commandFeedback = null;
     const currentSnap = this.windowManager.getSnapshot();
     currentRec.layoutMode = currentSnap.layoutMode;
     currentRec.savedWindows = currentSnap.windows
@@ -1479,6 +1491,7 @@ export class WorkstationCompositor {
     if (!target) {
       return false;
     }
+    if (rec.activeWorkspaceIdHex !== workspaceIdHex) this.commandFeedback = null;
     rec.activeWorkspaceIdHex = workspaceIdHex;
     this.isInternalWmMutation = true;
     try {
@@ -1709,6 +1722,19 @@ export class WorkstationCompositor {
     }
     this.callbacks?.onLayoutModeChanged?.(mode);
     this.emitAndRefreshDom();
+  }
+
+  public acknowledgeLayout(workspace: SessionWorkspaceDto, previousRevision: number): boolean {
+    const rec = this.getActivePrincipalSession();
+    const index = rec.workspaces.findIndex((ws) => ws.workspaceIdHex === rec.activeWorkspaceIdHex);
+    const current = rec.workspaces[index];
+    if (this.sessionState !== "ACTIVE" || !current || current.revision !== previousRevision ||
+        current.workspaceIdHex !== workspace.workspaceIdHex || current.layoutMode !== workspace.layoutMode ||
+        current.ownerPrincipalIdHex !== workspace.ownerPrincipalIdHex || workspace.state !== "ACTIVE" ||
+        !Number.isSafeInteger(workspace.revision) || workspace.revision < previousRevision) return false;
+    rec.workspaces[index] = { ...current, revision: workspace.revision };
+    this.emitAndRefreshDom();
+    return true;
   }
 
   /* ==========================================================================
@@ -2081,7 +2107,7 @@ export class WorkstationCompositor {
         : rec.tasks
             .map((task) => {
               const selected = task.taskId === this.selectedTaskId;
-              const statusHtml = renderStatusIndicatorHtml({
+              const statusHtml = task.status === "UNKNOWN" ? (this.locale === "en-US" ? "Unknown" : "未知") : renderStatusIndicatorHtml({
                 state: task.status,
                 locale: this.locale,
                 disclosure,
@@ -2096,6 +2122,9 @@ export class WorkstationCompositor {
               });
               const verbs = resolveTaskRowAllowedVerbs(task, this.locale, disclosure);
               const verbBtns: string[] = [];
+              if (!taskHasControlBinding(task)) {
+                verbBtns.push(this.locale === "en-US" ? "Controls unavailable" : "操作不可用");
+              }
               if (verbs.includes("Pause")) {
                 verbBtns.push(
                   `<button type="button" class="nlos-btn" data-task-verb="pause" data-task-id="${escapeHtml(task.taskId)}">${escapeHtml(copy.verbPause)}</button>`,
@@ -2217,7 +2246,8 @@ export class WorkstationCompositor {
       ? `<div class="nlos-inspector-summary">` +
         `<h4>${escapeHtml(copy.inspectorHeading)}: ${escapeHtml(selected.title)}</h4>` +
         `<div><span>${escapeHtml(copy.inspectorStatusLabel)}: </span>` +
-        `${renderStatusIndicatorHtml({ state: selected.status, locale: this.locale, disclosure })}</div>` +
+        `${selected.status === "UNKNOWN" ? (this.locale === "en-US" ? "Unknown" : "未知") :
+          renderStatusIndicatorHtml({ state: selected.status, locale: this.locale, disclosure })}</div>` +
         `<div><span>${escapeHtml(copy.inspectorResourceLabel)}: </span>` +
         `${renderBulletMicroBarHtml({
           actualUsage: selected.actualUsage,
@@ -2653,7 +2683,10 @@ export class WorkstationCompositor {
     z3FlyoutLayer.setAttribute("data-nlos-slot", "z3-system-flyouts");
     z3FlyoutLayer.setAttribute("data-z-index", String(Z3_FLYOUT_Z_INDEX));
     z3FlyoutLayer.style.zIndex = String(Z3_FLYOUT_Z_INDEX);
-    const flyoutOpen = this.launcherOpen || this.customZ3Flyouts.size > 0;
+    const feedback = this.sessionState === "ACTIVE" && !this.isZ4Active() &&
+      !this.commandPaletteOpen && !this.launcherOpen && this.customZ3Flyouts.size === 0
+      ? this.commandFeedback : null;
+    const flyoutOpen = this.launcherOpen || this.customZ3Flyouts.size > 0 || feedback !== null;
     if (flyoutOpen) {
       z3FlyoutLayer.hidden = false;
       if (this.launcherOpen) {
@@ -2674,9 +2707,11 @@ export class WorkstationCompositor {
               });
             },
             onDisableApplication: (target) => {
+              if (this.mountedRootEl !== shell || this.isZ4BlockingInput()) return;
               this.callbacks?.onDisableApplication?.(target);
             },
             onUninstallApplication: (target) => {
+              if (this.mountedRootEl !== shell || this.isZ4BlockingInput()) return;
               this.callbacks?.onUninstallApplication?.(target);
             },
             onClose: () => {
@@ -2689,6 +2724,7 @@ export class WorkstationCompositor {
         launcherEl.style.top = `${flyoutRect.y}px`;
         z3FlyoutLayer.appendChild(launcherEl);
       }
+      if (feedback) z3FlyoutLayer.appendChild(feedback);
       if (this.customZ3Flyouts.size > 0 && this.customFlyoutElement) {
         z3FlyoutLayer.appendChild(this.customFlyoutElement);
       }
@@ -2857,8 +2893,10 @@ export class WorkstationCompositor {
         }
 
         const tdStatus = doc.createElement("td");
-        tdStatus.appendChild(
-          createStatusIndicatorElement({
+        tdStatus.style.whiteSpace = "nowrap";
+        tdStatus.appendChild(task.status === "UNKNOWN"
+          ? doc.createTextNode(this.locale === "en-US" ? "Unknown" : "未知")
+          : createStatusIndicatorElement({
             state: task.status,
             doc,
             locale: this.locale,
@@ -2867,23 +2905,28 @@ export class WorkstationCompositor {
         );
 
         const tdResource = doc.createElement("td");
-        tdResource.appendChild(
-          createBulletMicroBarElement({
-            doc,
-            actualUsage: task.actualUsage,
-            effectiveGrantedOrLeaseCap: task.effectiveGrantedOrLeaseCap,
-            requestedCeiling: task.requestedCeiling,
-            unit: task.resourceUnit,
-            locale: this.locale,
-            disclosure,
-          }),
-        );
+        const resourceBar = createBulletMicroBarElement({
+          doc,
+          actualUsage: task.actualUsage,
+          effectiveGrantedOrLeaseCap: task.effectiveGrantedOrLeaseCap,
+          requestedCeiling: task.requestedCeiling,
+          unit: task.resourceUnit,
+          locale: this.locale,
+          disclosure,
+        });
+        resourceBar.style.flexWrap = "wrap";
+        tdResource.appendChild(resourceBar);
 
         const tdWs = doc.createElement("td");
         tdWs.textContent = task.workspaceName ?? rec.workspaces[0]?.name ?? "";
 
         const tdActions = doc.createElement("td");
         const verbs = resolveTaskRowAllowedVerbs(task, this.locale, disclosure);
+        if (!taskHasControlBinding(task)) {
+          const hint = doc.createElement("span");
+          hint.textContent = this.locale === "en-US" ? "Controls unavailable" : "操作不可用";
+          tdActions.appendChild(hint);
+        }
 
         const addVerbBtn = (
           verb: "pause" | "resume" | "cancel",
@@ -2892,6 +2935,7 @@ export class WorkstationCompositor {
           const vBtn = doc.createElement("button");
           vBtn.type = "button";
           vBtn.className = "nlos-btn";
+          vBtn.style.whiteSpace = "nowrap";
           vBtn.setAttribute("data-task-verb", verb);
           vBtn.setAttribute("data-task-id", task.taskId);
           vBtn.textContent = label;
@@ -2899,7 +2943,8 @@ export class WorkstationCompositor {
             if (typeof (ev as { stopPropagation?: () => void }).stopPropagation === "function") {
               (ev as { stopPropagation: () => void }).stopPropagation();
             }
-            this.callbacks?.onTaskVerb?.(task.taskId, verb);
+            if (this.isZ4BlockingInput() || !this.getActivePrincipalSession().tasks.includes(task)) return;
+            this.callbacks?.onTaskVerb?.(task.taskId, verb, task);
           });
           tdActions.appendChild(vBtn);
         };
@@ -2917,6 +2962,7 @@ export class WorkstationCompositor {
         const inspectBtn = doc.createElement("button");
         inspectBtn.type = "button";
         inspectBtn.className = "nlos-btn";
+        inspectBtn.style.whiteSpace = "nowrap";
         inspectBtn.setAttribute("data-task-verb", "inspect");
         inspectBtn.setAttribute("data-task-id", task.taskId);
         inspectBtn.textContent = copy.verbInspect;
@@ -3004,8 +3050,9 @@ export class WorkstationCompositor {
       const statusLabel = doc.createElement("span");
       statusLabel.textContent = `${copy.inspectorStatusLabel}: `;
       statusRow.appendChild(statusLabel);
-      statusRow.appendChild(
-        createStatusIndicatorElement({
+      statusRow.appendChild(selected.status === "UNKNOWN"
+        ? doc.createTextNode(this.locale === "en-US" ? "Unknown" : "未知")
+        : createStatusIndicatorElement({
           state: selected.status,
           doc,
           locale: this.locale,
@@ -3155,6 +3202,7 @@ export class WorkstationCompositor {
       cancelBtn.setAttribute("data-z4-action", "cancel");
       cancelBtn.textContent = modal.cancelLabel ?? copy.z4CancelBtn;
       cancelBtn.addEventListener("click", () => {
+        if (modal !== this.activeZ4Modal) return;
         this.cancelZ4Modal();
       });
 
@@ -3167,6 +3215,7 @@ export class WorkstationCompositor {
         confirmBtn.setAttribute("disabled", "");
       } else {
         confirmBtn.addEventListener("click", () => {
+          if (modal !== this.activeZ4Modal) return;
           this.confirmZ4Modal();
         });
       }

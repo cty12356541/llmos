@@ -10,8 +10,8 @@
 //! 在派发时读取。
 //!
 //! 写入半(W32-B + Stage D `IPC-D8`):`submit_control` 把 GUI 的授权动作编译为真实
-//! `ControlCommand`(§25.3 idempotency 身份在派发时新生成;CAS 预期由
-//! 前端从 inspect/list 状态带入),经同一认证入口派发并投影 Receipt。
+//! `ControlCommand`。工作站在派发前分配 §25.3 命令号，便于断线查证。
+//! 前端从 inspect/list 带入 CAS 预期，经同一认证入口派发并投影 Receipt。
 //!
 //! 一致性自检(`parity_check`)把同一只读命令再经真实 `system-control-cli`
 //! 二进制(plain 入口,本地信任域)派发一次,比对两侧
@@ -1639,9 +1639,8 @@ pub async fn query_control_command_status(
     dispatch_configured(&state, command).await
 }
 
-/// §25.3 idempotency 身份:每次提交新生成 16 字节 OS 随机(Unix 读
-/// `/dev/urandom`;Windows 经 `getrandom` 走 BCrypt CSPRNG)。认证派发
-/// 已跨平台,命令 id 的生成不再有平台桩。
+/// 为未提供命令号的兼容调用分配 16 字节随机编号。
+/// Unix 读 `/dev/urandom`，Windows 使用 `getrandom`。
 #[cfg(unix)]
 fn fresh_command_id() -> Result<[u8; 16], DesktopError> {
     use std::io::Read;
@@ -2321,12 +2320,28 @@ pub async fn submit_control_with_id_core(
     dispatch_app_state(state, command).await
 }
 
-/// 随机命令身份提交核心(`submit_control` 的无 Tauri 句柄等价入口)。
+/// 保留没有预分配命令号的旧调用方式，每次调用生成新号。
 pub async fn submit_control_core(
     state: &AppState,
     action: ControlAction,
 ) -> Result<ReceiptDto, DesktopError> {
     submit_control_with_id_core(state, action, fresh_command_id()?).await
+}
+
+/// Preserve the identity allocated before dispatch so a lost response can
+/// be queried. Only legacy callers that omit the ID request a fresh one.
+pub async fn submit_control_from_desktop(
+    state: &AppState,
+    action: ControlAction,
+    control_command_id_hex: Option<&str>,
+) -> Result<ReceiptDto, DesktopError> {
+    match control_command_id_hex {
+        Some(hex) => {
+            let id = parse_hex_id(hex).map_err(|error| from_control_error(&error))?;
+            submit_control_with_id_core(state, action, id).await
+        }
+        None => submit_control_core(state, action).await,
+    }
 }
 
 /// W32-B 写入半唯一入口:授权动作 → 真实 ControlCommand → 认证 IPC。
@@ -2335,8 +2350,9 @@ pub async fn submit_control_core(
 pub async fn submit_control(
     state: tauri::State<'_, AppState>,
     action: ControlAction,
+    control_command_id_hex: Option<String>,
 ) -> Result<ReceiptDto, DesktopError> {
-    submit_control_core(state.inner(), action).await
+    submit_control_from_desktop(state.inner(), action, control_command_id_hex.as_deref()).await
 }
 
 /// 只读 operation → (ControlCommand, CLI 参数)。mutation 一律拒绝。

@@ -8,6 +8,7 @@ import {
   Z4_ARMING_WINDOW_MS,
   createWorkstationCompositor,
 } from "../index";
+import { WorkstationCommands } from "../../workstation-commands";
 import {
   computeLauncherAppVerbs,
   createApplicationLauncherModel,
@@ -18,7 +19,6 @@ import {
   ALL_ACTION_PRUNER_DOMAINS,
   BLIND_RETRY_FORBIDDEN_ON_UNKNOWN,
   BlindRetryForbiddenError,
-  SAFE_TO_ISSUE_FRESH_COMMAND,
   computeAllowedVerbs,
   computeVisibleCursorLimit,
   createCommandReconciler,
@@ -371,6 +371,249 @@ function auditFileForAntiAiViolations(
 
 function hex32(byteHex: string): string {
   return byteHex.repeat(16).slice(0, 32).toLowerCase();
+}
+
+// Keep the real reconciler, action normalization and Tauri invoke wrapper.
+// Only the WebView host is replaced, including the distinct ID of the read.
+async function verifyCommandTransport(): Promise<void> {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const action = {
+    action: "pause-operation", scope: "task", targetIdHex: hex32("15"),
+    reason: "Pause task", expectedRevision: 3,
+  } as const;
+  const writes: string[] = [];
+  const reads: string[] = [];
+  const receiptIdHex = hex32("af");
+  let mode = "success";
+  let status = "COMPLETED";
+  let lastAction: unknown;
+  const invoke = async (cmd: string, args: Record<string, unknown>) => {
+    const base = { receiptHex: "c0ffee", correlationIdHex: hex32("22") };
+    if (cmd === "submit_control") {
+      writes.push(String(args.controlCommandIdHex));
+      lastAction = args.action;
+      if (mode === "disconnect") throw new Error("Disconnected after submitting");
+      return {
+        ...base,
+        controlCommandIdHex: mode === "wrong-id" ? hex32("ff") : args.controlCommandIdHex,
+        outcome: mode === "uncertain"
+          ? { kind: "failure", code: "SABI_ERROR_CODE_EFFECT_UNKNOWN",
+              retry: "RETRY_DIRECTIVE_QUERY_OPERATION_OR_RETRY_SAME_IDEMPOTENCY_KEY", safeMessage: "Unknown" }
+          : { kind: mode === "wrong-kind" ? "operation_resumed" : "operation_paused",
+              receiptIdHex: mode === "no-proof" ? null : receiptIdHex },
+      };
+    }
+    if (cmd !== "query_control_command_status") throw new Error("Unexpected write or query");
+    reads.push(String(args.targetCommandIdHex));
+    if (status === "timeout") throw new Error("Read timeout");
+    const rejected = status === "REJECTED";
+    return {
+      ...base,
+      controlCommandIdHex: hex32("09"),
+      outcome: status === "missing"
+        ? { kind: "failure", code: "SABI_ERROR_CODE_NOT_FOUND", retry: "RETRY_DIRECTIVE_DO_NOT_RETRY", safeMessage: "Missing" }
+        : {
+            kind: "command_status_queried",
+            controlCommandIdHex: status === "other" ? hex32("ff") : args.targetCommandIdHex,
+            state: "CONTROL_COMMAND_LIFECYCLE_STATE_" + (["other", "wrong-target", "no-proof"].includes(status) ? "COMPLETED" : status),
+            scope: "CONTROL_SCOPE_TASK",
+            targetIdHex: status === "wrong-target" ? hex32("16") : action.targetIdHex,
+            receiptIdHex: rejected || status === "no-proof" ? null : receiptIdHex,
+            failureCode: rejected ? "SABI_ERROR_CODE_CONFLICT" : null,
+            failureRetry: rejected ? "RETRY_DIRECTIVE_DO_NOT_RETRY" : null,
+            failureSafeMessage: rejected ? "Stale revision" : null,
+          },
+    };
+  };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true, value: { __TAURI_INTERNALS__: { invoke } },
+  });
+  try {
+    const ctrl = createCommandReconciler();
+    const cmd = hex32("ab");
+    const first = await ctrl.dispatch({ action, controlCommandIdHex: cmd.toUpperCase() });
+    assert(writes[0] === cmd, "The preallocated ID must reach submit_control");
+    assert(first.ok && first.controlCommandIdHex === cmd && !reads.length, "A matching write needs no extra query");
+    assert((lastAction as { action: string }).action === "scoped-operation", "Scope normalization survives ID propagation");
+    const conflict = await ctrl.dispatch({ action: { ...action, expectedRevision: 4 }, controlCommandIdHex: cmd });
+    assert(!conflict.ok && writes.length === 1 && ctrl.getEntry(cmd)?.state === "SUCCEEDED", "An ID cannot name a different mutation");
+    const malformed = await ctrl.dispatch({ action, controlCommandIdHex: "abc" });
+    assert(!malformed.ok && writes.length === 1, "An invalid ID cannot fall through to random submission");
+    const one = await createCommandReconciler().dispatch({ action });
+    const two = await createCommandReconciler().dispatch({ action });
+    assert(one.ok && two.ok && /^[0-9a-f]{32}$/.test(writes[1]!) && writes[1] !== writes[2], "New sessions cannot reuse a process counter");
+
+    mode = "wrong-kind";
+    const mismatch = createCommandReconciler();
+    const wrongVerb = await mismatch.dispatch({ action });
+    assert(!wrongVerb.ok && wrongVerb.state === "UNKNOWN_NEEDS_RECONCILE" &&
+      mismatch.isTargetBlockedByUnknown(wrongVerb.targetKey),
+      "A matching ID but a contradictory verb is not a successful write, even with a matching status");
+
+    mode = "disconnect";
+    const foreign = createCommandReconciler();
+    const lostConflict = await foreign.dispatch({
+      action: { ...action, action: "resume-operation" }, controlCommandIdHex: cmd,
+    });
+    assert(!lostConflict.ok && lostConflict.state === "UNKNOWN_NEEDS_RECONCILE" &&
+      foreign.isTargetBlockedByUnknown(lostConflict.targetKey),
+      "A status for an externally supplied ID cannot prove which verb was submitted");
+    const history = await foreign.reconcile(cmd);
+    assert(history.state === "SUCCEEDED" && history.resolution === "UNKNOWN_NEEDS_RECONCILE" &&
+      !history.safeToIssueFreshCommand && foreign.isTargetBlockedByUnknown(lostConflict.targetKey),
+      "An explicit lookup reports the ID history without releasing the unknown intent");
+    reads.length = 0;
+    const recovered = await ctrl.dispatch({ action });
+    const id = recovered.controlCommandIdHex;
+    assert(recovered.ok && reads.length === 1 && reads[0] === id && writes.at(-1) === id, "Dropped ACK triggers one read for the original command");
+    assert(!("receipt" in recovered) && ctrl.getEntry(id)?.receiptIdHex === receiptIdHex, "Recovery uses the authority receipt reference only");
+    status = "REJECTED";
+    const denied = await ctrl.dispatch({ action });
+    assert(!denied.ok && denied.state === "REJECTED" && denied.code === "SABI_ERROR_CODE_CONFLICT", "A terminal CAS failure stays a rejection");
+    for (const next of ["missing", "timeout", "UNCERTAIN", "other", "wrong-target", "no-proof"]) {
+      const writesBefore = writes.length;
+      const readsBefore = reads.length;
+      mode = next === "other" ? "wrong-id" : next === "UNCERTAIN" ? "uncertain" :
+        next === "no-proof" ? "no-proof" : "disconnect";
+      status = next;
+      const pending = await ctrl.dispatch({ action });
+      const blocked = await ctrl.dispatch({ action });
+      assert(!pending.ok && pending.state === "UNKNOWN_NEEDS_RECONCILE" && !blocked.ok &&
+        writes.length === writesBefore + 1 && reads.length === readsBefore + 1 &&
+        writes.at(-1) === reads.at(-1) && reads.at(-1) === pending.controlCommandIdHex,
+        "Ambiguous responses never authorize a new submission: " + next);
+      status = "COMPLETED";
+      const verified = await ctrl.reconcile(pending.controlCommandIdHex);
+      assert(verified.state === "SUCCEEDED" && writes.length === writesBefore + 1, "A later read can finalize without rewriting");
+    }
+    mode = "success";
+    const beforeReplay = writes.length;
+    const replay = ctrl.dispatch({ action, controlCommandIdHex: cmd });
+    const alias = await ctrl.dispatch({
+      action: { ...action, action: "scoped-operation", verb: "pause" },
+    });
+    assert(!alias.ok && (await replay).ok && writes.length === beforeReplay + 1 &&
+      writes.at(-1) === cmd, "An explicit same-payload replay retains the ID and blocks concurrent duplicate spellings");
+  } finally {
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+}
+
+async function verifyWorkstationControls(): Promise<void> {
+  const { doc, createHost } = createMockDocument();
+  const host = createHost();
+  const writes: Array<{ action: AnyControlActionInput; id: string }> = [];
+  const reads: string[] = [];
+  let found = false;
+  let owned = true;
+  const shell = createWorkstationCompositor({
+    doc, nowMonoMs: () => 0, initialLocale: "zh-CN",
+    commandReconcilerOptions: {
+      dispatchCommand: async (action, meta) => {
+        writes.push({ action, id: meta.controlCommandIdHex });
+        if (action.action !== "uninstall-application") throw new Error("Lost receipt");
+        return {
+          controlCommandIdHex: meta.controlCommandIdHex, correlationIdHex: hex32("cd"), receiptHex: "deadbeef",
+          outcome: { kind: "application_uninstalled", receiptIdHex: hex32("ab") },
+        };
+      },
+      getControlCommandStatus: async (id) => {
+        reads.push(id);
+        return { controlCommandIdHex: id, state: found ? "COMPLETED" : "PENDING", receiptIdHex: found ? hex32("aa") : null };
+      },
+    },
+  });
+  let noActiveTasks = true;
+  const commands = new WorkstationCommands(shell, async () => owned, () => undefined, doc, async () => noActiveTasks);
+  shell.mount(host as unknown as HTMLElement, { doc });
+  const a = { socketPath: "/a", keyFile: "/ka" };
+  commands.activate(a);
+  const task = {
+    taskId: hex32("71"), readBackingIdHex: hex32("71"), expectedRevision: 7,
+    applicationIdHex: null, installationGeneration: 0,
+    workspaceIdHex: shell.getSnapshot().activeWorkspaceIdHex,
+    title: "Weekly summary", status: "RUNNING", canPause: true, canCancel: true,
+    actualUsage: 8, effectiveGrantedOrLeaseCap: 12, requestedCeiling: 30,
+  } as const;
+  const phase = () => host.findAll((el) => el.getAttribute("data-command-state") !== null)[0];
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const button = (action: string) => host.findAll((el) => el.getAttribute("data-z4-action") === action)[0]!;
+  shell.setTasks([{ ...task, expectedRevision: 0 }]);
+  assert(host.textContent.includes("操作不可用") &&
+    !host.findAll((el) => el.getAttribute("data-task-verb") === "pause").length, "Invalid revision is read-only");
+  shell.setTasks([task]);
+  await commands.task({ ...task }, "pause");
+  assert(!writes.length && phase()?.textContent.includes("未提交"), "Detached task rows cannot write");
+  await commands.task(task, "pause");
+  await commands.task(task, "cancel");
+  const first = writes[0]!;
+  assert(writes.length === 1 && first.action.action === "pause-operation" && first.action.expectedRevision === 7 &&
+    reads.length === 1 && reads[0] === first.id, "An unresolved task fences other verbs after one read");
+  const pending = phase()!;
+  assert(pending.textContent.includes("查询结果") && !pending.textContent.includes(first.id), "Offer a read without disclosing the ID");
+  commands.deactivate();
+  pending.children[1]!.click();
+  assert(!phase() && reads.length === 1, "An old read button cannot cross contexts");
+  for (const other of [{ ...a, socketPath: "/b" }, { ...a, keyFile: "/kb" }]) {
+    commands.activate(other);
+    pending.children[1]!.click();
+    assert(!phase() && !shell.commandReconciler.listEntries().length && reads.length === 1,
+      "Another endpoint or credential must not inherit the pending command");
+    commands.deactivate();
+  }
+  commands.activate(a);
+  await commands.task(task, "pause");
+  assert(writes.length === 1 && shell.commandReconciler.getBlockingUnknownCommandId("task:" + task.taskId) === first.id,
+    "Returning to the original connection must fence the original ID before the next click");
+  found = true;
+  phase()!.children[1]!.click();
+  await settle();
+  assert(phase()!.textContent.includes("操作已完成") && writes.length === 1 && reads.length === 2 &&
+    reads[1] === first.id, "Reactivation offers a read of the original command only");
+  phase()!.children[1]!.click();
+
+  const app = {
+    applicationIdHex: hex32("87"), installationIdHex: hex32("88"), packageIdHex: hex32("89"),
+    status: "ACTIVE", displayName: "Notes", installationGeneration: 5, expectedGenerationOrRevision: 5,
+  } as const;
+  shell.setInstalledApplications([app, { ...app, installationIdHex: hex32("98") }]);
+  assert(renderLauncherMenuHtml({ model: shell.launcherModel }).includes("操作不可用"), "Ambiguous package is read-only");
+  await commands.application(app, "disable-application");
+  assert(writes.length === 1, "Package aliases cannot be mutated");
+  shell.setInstalledApplications([app]);
+  shell.setTasks([{ ...task, applicationIdHex: app.applicationIdHex, installationGeneration: 5 }]);
+  await commands.application(app, "uninstall-application");
+  assert(!shell.getSnapshot().z4Active && writes.length === 1, "A running task of this installation prevents removal");
+  shell.setTasks([task]);
+  noActiveTasks = false;
+  await commands.application(app, "uninstall-application");
+  shell.confirmZ4Modal(Z4_ARMING_WINDOW_MS);
+  await settle();
+  assert(!shell.getSnapshot().z4Active && writes.length === 1, "Recheck task activity at confirmation");
+  noActiveTasks = true;
+  await commands.application(app, "uninstall-application");
+  button("cancel").click();
+  assert(!shell.getSnapshot().z4Active && writes.length === 1, "Cancel never sends an uninstall");
+  await commands.application(app, "uninstall-application");
+  shell.setInstalledApplications([{ ...app, installationGeneration: 6, expectedGenerationOrRevision: 6 }]);
+  shell.confirmZ4Modal(Z4_ARMING_WINDOW_MS);
+  await settle();
+  assert(writes.length === 1 && !shell.getSnapshot().z4Active, "Reloading an installation invalidates confirmation");
+  shell.setInstalledApplications([app]);
+  await commands.application(app, "uninstall-application");
+  owned = false;
+  shell.confirmZ4Modal(Z4_ARMING_WINDOW_MS);
+  await settle();
+  assert(writes.length === 1, "Confirmation rechecks the host before writing");
+  owned = true;
+  await commands.application(app, "uninstall-application");
+  shell.confirmZ4Modal(Z4_ARMING_WINDOW_MS);
+  await settle();
+  const last = writes.at(-1)!.action;
+  assert(writes.length === 2 && last.action === "uninstall-application" &&
+    last.targetIdHex === app.packageIdHex && last.expectedRevision === 5,
+    "Only a confirmed, current installation can request removal by package and generation");
 }
 
 /* ==========================================================================
@@ -1256,12 +1499,15 @@ async function main(): Promise<void> {
   await runSuite(
     "Suite 6: [CTRL-RECOVERY-001] ControlCommandReconciler & [RCPT-PARTIAL-001]",
     async () => {
+      await verifyCommandTransport();
+      await verifyWorkstationControls();
       let dispatchCallCount = 0;
+      const statusReads: string[] = [];
       let shouldThrowDisconnect = true;
       let nextStatusState = "pending";
 
       const reconciler = createCommandReconciler({
-        dispatchCommand: async (_action, meta) => {
+        dispatchCommand: async (action, meta) => {
           dispatchCallCount += 1;
           if (shouldThrowDisconnect) {
             throw new Error("IPC socket closed mid-flight before receipt");
@@ -1271,19 +1517,22 @@ async function main(): Promise<void> {
             correlationIdHex: hex32("cc"),
             receiptHex: "deadbeef",
             outcome: {
-              kind: "operation_paused",
+              kind: action.action === "resume-operation" ? "operation_resumed" : "operation_paused",
               receiptIdHex: hex32("99"),
             },
           };
           return okReceipt;
         },
-        getControlCommandStatus: async (cmdId) => ({
-          state: nextStatusState,
-          controlCommandIdHex: cmdId,
-          receiptIdHex: nextStatusState === "succeeded" ? hex32("88") : null,
-          failureCode: nextStatusState === "failed" ? "CONFLICT" : null,
-          failureSafeMessage: nextStatusState === "failed" ? "Revision conflict" : null,
-        }),
+        getControlCommandStatus: async (cmdId) => {
+          statusReads.push(cmdId);
+          return {
+            state: nextStatusState,
+            controlCommandIdHex: cmdId,
+            receiptIdHex: nextStatusState === "succeeded" ? hex32("88") : null,
+            failureCode: nextStatusState === "failed" ? "CONFLICT" : null,
+            failureSafeMessage: nextStatusState === "failed" ? "Revision conflict" : null,
+          };
+        },
       });
 
       const pauseAction: AnyControlActionInput = {
@@ -1297,14 +1546,43 @@ async function main(): Promise<void> {
       // 1. Mid-flight disconnect transitions target into UNKNOWN_NEEDS_RECONCILE
       const firstAttempt = await reconciler.dispatch({
         action: pauseAction,
-        controlCommandIdHex: hex32("01"),
       });
+      assert(statusReads.length === 1 && statusReads[0] === firstAttempt.controlCommandIdHex,
+        "Injected transports also probe the original ID exactly once");
       assert(
         !firstAttempt.ok &&
           firstAttempt.state === "UNKNOWN_NEEDS_RECONCILE" &&
           dispatchCallCount === 1,
         "Disconnected command must enter UNKNOWN_NEEDS_RECONCILE with 1 dispatch call",
       );
+
+      for (const late of ["write", "probe"]) {
+        let finish!: () => void;
+        let started!: () => void;
+        const inFlight = new Promise<void>((resolve) => { started = resolve; });
+        const delayed = new Promise<void>((resolve) => { finish = resolve; });
+        let probes = 0;
+        const switched = createCommandReconciler({
+          dispatchCommand: async () => {
+            if (late === "write") { started(); await delayed; }
+            throw new Error("disconnect");
+          },
+          getControlCommandStatus: async (controlCommandIdHex) => {
+            ++probes;
+            started();
+            await delayed;
+            return { state: "completed", controlCommandIdHex, receiptIdHex: hex32("88") };
+          },
+        });
+        const stale = switched.dispatch({ action: pauseAction });
+        await inFlight;
+        switched.clearAll();
+        finish();
+        const result = await stale;
+        assert(!result.ok && result.state === "UNKNOWN_NEEDS_RECONCILE" &&
+          switched.listEntries().length === 0 && probes === (late === "write" ? 0 : 1),
+          "A late " + late + " cannot query, publish success or repopulate a different session");
+      }
 
       // 2. Blind retry MUST be blocked with 0 additional dispatchCommand invocations!
       const blindProbe = reconciler.retryBlindly(firstAttempt.targetKey);
@@ -1351,9 +1629,9 @@ async function main(): Promise<void> {
         scope: "task",
         reason: "Cancel task",
       };
+      nextStatusState = "pending";
       const secondUnknown = await reconciler.dispatch({
         action: failedAction,
-        controlCommandIdHex: hex32("03"),
       });
       nextStatusState = "failed";
       const recFailed = await reconciler.reconcile(secondUnknown.controlCommandIdHex);
@@ -1365,7 +1643,7 @@ async function main(): Promise<void> {
         "Reconciling 'failed' must resolve to REJECTED and lift target lock",
       );
 
-      // 5. Reconcile "not_found" -> SAFE_TO_ISSUE_FRESH_COMMAND -> fresh command succeeds!
+      // 5. A bounded status ledger may lose a record. Absence is not a rejection.
       const notFoundAction: AnyControlActionInput = {
         action: "resume-operation",
         targetIdHex: hex32("57"),
@@ -1373,31 +1651,57 @@ async function main(): Promise<void> {
         scope: "task",
         reason: "Resume task",
       };
+      nextStatusState = "pending";
       const thirdUnknown = await reconciler.dispatch({
         action: notFoundAction,
-        controlCommandIdHex: hex32("04"),
       });
       const callsBeforeReconcile = dispatchCallCount;
       nextStatusState = "not_found";
       const recNotFound = await reconciler.reconcile(thirdUnknown.controlCommandIdHex);
       assert(
-        recNotFound.resolution === SAFE_TO_ISSUE_FRESH_COMMAND &&
-          recNotFound.safeToIssueFreshCommand === true &&
-          !reconciler.isTargetBlockedByUnknown(thirdUnknown.targetKey),
-        "Reconciling 'not_found' must mark SAFE_TO_ISSUE_FRESH_COMMAND and lift lock",
+        recNotFound.resolution === "UNKNOWN_NEEDS_RECONCILE" &&
+          !recNotFound.safeToIssueFreshCommand &&
+          reconciler.isTargetBlockedByUnknown(thirdUnknown.targetKey),
+        "A missing status must keep the target fenced",
       );
 
       shouldThrowDisconnect = false;
-      const freshAfterNotFound = await reconciler.dispatch({
+      const blocked = await reconciler.dispatch({
+        action: notFoundAction,
+        controlCommandIdHex: hex32("05"),
+      });
+      assert(!blocked.ok && dispatchCallCount === callsBeforeReconcile, "No rewrite on absence");
+      nextStatusState = "failed";
+      await reconciler.reconcile(thirdUnknown.controlCommandIdHex);
+      const freshAfterRejection = await reconciler.dispatch({
         action: notFoundAction,
         controlCommandIdHex: hex32("05"),
       });
       assert(
-        freshAfterNotFound.ok &&
-          freshAfterNotFound.state === "SUCCEEDED" &&
+        freshAfterRejection.ok &&
+          freshAfterRejection.state === "SUCCEEDED" &&
           dispatchCallCount === callsBeforeReconcile + 1,
-        "Fresh command with new ID after not_found reconciliation must succeed cleanly",
+        "An explicit command with a new ID after a confirmed rejection is allowed",
       );
+
+      // An older failed probe must not roll back a newer confirmed result.
+      let completeOlder!: () => void;
+      let reads = 0;
+      const racing = createCommandReconciler({
+        getControlCommandStatus: async (controlCommandIdHex) => {
+          if (++reads === 1) {
+            await new Promise<void>((resolve) => { completeOlder = resolve; });
+            throw new Error("Late read timeout");
+          }
+          return { controlCommandIdHex, state: "committed", receiptIdHex: hex32("88") };
+        },
+      });
+      const pending = racing.markUnknownNeedsReconcile(hex32("09"), "pause");
+      const oldProbe = racing.reconcile(pending.controlCommandIdHex);
+      const latest = await racing.reconcile(pending.controlCommandIdHex);
+      completeOlder();
+      assert(latest.state === "SUCCEEDED" && (await oldProbe).state === "SUCCEEDED" &&
+        !racing.isTargetBlockedByUnknown("pause"), "A delayed failed query cannot reopen the lock");
 
       // 6. [RCPT-PARTIAL-001] Batch per-target outcome summary
       const batchSummary = summarizeBatchTargetOutcomes([

@@ -1,0 +1,58 @@
+[
+  {
+    "controlCommandIdHex": "abababababababababababababababab",
+    "correlationIdHex": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "receiptHex": "0123",
+    "outcome": {
+      "kind": "operation_paused",
+      "receipt_id_hex": "01010101010101010101010101010101"
+    }
+  },
+  {
+    "controlCommandIdHex": "abababababababababababababababab",
+    "correlationIdHex": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "receiptHex": "0123",
+    "outcome": {
+      "kind": "operation_resumed",
+      "receipt_id_hex": "02020202020202020202020202020202"
+    }
+  },
+  {
+    "controlCommandIdHex": "abababababababababababababababab",
+    "correlationIdHex": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "receiptHex": "0123",
+    "outcome": {
+      "kind": "operation_cancelled",
+      "receipt_id_hex": "03030303030303030303030303030303"
+    }
+  },
+  {
+    "controlCommandIdHex": "abababababababababababababababab",
+    "correlationIdHex": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "receiptHex": "0123",
+    "outcome": {
+      "kind": "application_disabled",
+      "receipt_id_hex": "04040404040404040404040404040404"
+    }
+  },
+  {
+    "controlCommandIdHex": "abababababababababababababababab",
+    "correlationIdHex": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "receiptHex": "0123",
+    "outcome": {
+      "kind": "application_uninstalled",
+      "receipt_id_hex": "05050505050505050505050505050505"
+    }
+  },
+  {
+    "controlCommandIdHex": "abababababababababababababababab",
+    "correlationIdHex": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "receiptHex": "0123",
+    "outcome": {
+      "kind": "failure",
+      "code": "SABI_ERROR_CODE_CONFLICT",
+      "retry": "RETRY_DIRECTIVE_DO_NOT_RETRY",
+      "safe_message": "conflict"
+    }
+  }
+]

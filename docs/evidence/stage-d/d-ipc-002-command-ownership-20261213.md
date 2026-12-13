@@ -57,3 +57,30 @@ cargo test --locked -p nlos-system-control --features daemon --lib \
   --test control_command_cli --test triple_path_receipt_parity
 cargo test --locked -p nlos-system-control --no-default-features --test nl_command_identity
 ```
+
+## 04　桌面工作站如何处理不确定结果
+
+`DEL-UX-RECONCILE` · 第 4 次候选 · 集成基线 `1815fd3e7` · macOS arm64
+
+[工作站](../../../desktop/src/workstation-commands.ts)为已有任务的暂停、恢复、取消和已装应用的停用、卸载分配 16 字节随机编号，派发前记下编号与目标。任务使用清单返回的版本。应用变更使用包标识与安装代次，启动仍用应用和安装标识。缺失版本、目标重复或作用域不符时不提交。卸载需要本机确认，确认后重读应用和任务，遇到活动任务、分页未完、读失败、安装已替换或代次变化均停止。本机确认只防误触，最终授权由宿主判定。
+
+| 情况 | 可见结果及复核 |
+|---|---|
+| 正常完成或权威拒绝 | 原号及响应类型必须相符。成功需有回执编号，拒绝保留可展示的原因 |
+| 无法判定 | 允许一次自动只读查询。仍未确认时显示「结果待查，请勿重复提交」，点「查询结果」仅查原号。同一对象的其他写入也被阻止 |
+| 查无记录、编号或对象不符 | 保持待查。状态查询没有请求摘要，不能用来源未确认的外部编号或错种成功回执证明新意图已经完成 |
+| 锁定、换人、换工作区或连接 | 隐藏旧结果、停用旧按钮。未决记录按连接、主体、数据容器和工作区暂留在本页内存，只有重新核验后才显示。关闭会话清除 |
+| 布局变更与离开交错 | 延迟回复不更新新窗口。返回时仅用新读取的宿主快照核对原布局意图、精确版本和归属。与其他写入恰好产生相同版本和布局时，无法从快照证明操作来源 |
+
+初验发现原生嵌套回执字段仍用下划线，前端误将写入成功显示成待查。[Rust 序列化测试](../../../desktop/src-tauri/tests/control_host_receipts.rs)和[前端集成测试](../../../desktop/e2e/__tests__/control-host-receipts.test.ts)共用一份合成回执样本。原测试 3 项失败，适配后 3 项通过。五类成功回执均只提交一次，无额外查询。失败说明保留，两种字段名冲突时拒绝。
+
+第二轮发现切回连接会丢失未决号、切换布局后界面版本过期、已知活动任务仍能触发卸载确认。修复后 36 个模拟场景通过。独立增加布局回执延迟与会话切换的交错，先出现 4 例失败、2 例对照通过。第 4 次候选的独立 6 例全部通过，仓内脚本 42 例通过，包含版本与模式两个拒绝对照。
+
+### 复跑和证据范围
+
+- `npm --prefix desktop ci --ignore-scripts`、`npm --prefix desktop test`、`npm --prefix desktop run build` 通过。20 项前端测试包括窗口套件 780 条断言、身份 78 项检查及回执共用样本。Vite 报告主脚本 585.47 kB，gzip 后 168.77 kB，保留默认体积提醒。
+- 设置 `CHROME` 为本机 Chromium 可执行文件的完整路径，运行 `node desktop/scripts/verify-workstation-commands.mjs`。脚本在临时目录打包实际入口并模拟 Tauri IPC，不连接真实用户会话，也不实际卸载应用。
+- [原生测试](../../../desktop/src-tauri/tests/ipc_enum_symmetry_side.rs)已扩到 7 项，覆盖指定编号、格式错误、同号改写动作、对象、版本或理由和原回执不变。这里模拟客户端丢掉已收到的回复。真实连接未读即断开的证据见 §02。
+- Tauri 全套 `cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --features dev-fixture --no-fail-fast` 通过 130 项，默认忽略 1 项。指定已编译的 CLI 后单独运行 `--test authenticated_read_side -- --include-ignored`，该组 5 项均通过。全目标 Clippy 和格式检查通过。
+
+这里没有把浏览器模拟与 Rust 测试合算成整机试验。未验证真实用户桌面贯通、跨重启持久对账、权限切换与服务派发的原子性或新任务创建。
