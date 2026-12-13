@@ -1,10 +1,9 @@
-# W80-E6B 第三方参考多组件 Application 工作区(独立 workspace 根,
-# starter-assistant-app 先例):只 path 依赖仓库内公共权威 crate;
-# 零新增第三方依赖(ed25519-dalek / sha2 沿用 starter 同版本)。
+# 前两项为交付应用。生命周期宿主和基线封存工具仅用于仓内验证。
 [workspace]
 members = [
     "knowledge-observatory-app",
     "field-survey-app",
+    "ecosystem-app-host",
     "n1-baseline-sealer",
 ]
 resolver = "3"

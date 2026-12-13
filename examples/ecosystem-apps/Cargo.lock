@@ -169,6 +169,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecosystem-app-host"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "field-survey-app",
+ "knowledge-observatory-app",
+ "nlos-application",
+ "nlos-artifact",
+ "nlos-identity",
+ "nlos-plan",
+ "nlos-resource",
+ "nlos-slice-k",
+ "nlos-task",
+ "nlos-types",
+ "sha2",
+]
+
+[[package]]
 name = "ed25519"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -239,15 +257,6 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 name = "field-survey-app"
 version = "0.1.0"
 dependencies = [
- "ed25519-dalek",
- "nlos-application",
- "nlos-artifact",
- "nlos-identity",
- "nlos-plan",
- "nlos-resource",
- "nlos-slice-k",
- "nlos-task",
- "nlos-types",
  "sha2",
 ]
 
@@ -433,15 +442,6 @@ dependencies = [
 name = "knowledge-observatory-app"
 version = "0.1.0"
 dependencies = [
- "ed25519-dalek",
- "nlos-application",
- "nlos-artifact",
- "nlos-identity",
- "nlos-plan",
- "nlos-resource",
- "nlos-slice-k",
- "nlos-task",
- "nlos-types",
  "sha2",
 ]
 
@@ -525,9 +525,9 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.31.3"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags",
  "cfg-if",

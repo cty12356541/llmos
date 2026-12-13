@@ -87,7 +87,7 @@ Tauri 2 桌面（[ADR-0025](docs/management/adrs/0025-stage-d-hybrid-desktop-com
 
 ## 当前状态
 
-阶段 A–D 已按各自评审范围退出。[2026-12-13 主线证据复核](docs/management/stage-e-progress.md#2026-12-13-主线证据复核)发现，样板应用不满足阶段 E 门禁 1 的独立性要求。
+阶段 A–D 已按各自评审范围退出。[四个参考包](docs/evidence/stage-e/e-eco-002-isolated-builds-20261213.md)已在源码树外构建。阶段 E 门禁 1 仍须验证宿主升级后同一份旧程序能继续处理业务。
 
 | 阶段 | 评审范围 | 状态 |
 |---|---|---|
@@ -98,7 +98,7 @@ Tauri 2 桌面（[ADR-0025](docs/management/adrs/0025-stage-d-hybrid-desktop-com
 | **E** | [兼容制度与生态规模化](docs/management/stage-e-progress.md) | `IN_PROGRESS` |
 
 - [W81 终审](docs/evidence/stage-e/reviews/w81-stage-e-exit-gates.md)记录了 `E0`–`E7` 工程包的交付，并确认当时的基线通过门禁 1–5。阶段 E 正式退出和 SABI v1.0 长期冻结均未获维护者签字。
-- **首轮工作**将纠正跨计划物化席位超额，修复样板应用检查漏掉 [ADR-0027](docs/management/adrs/0027-stage-e-sabi-long-term-compatibility-and-store-governance.md) 禁用依赖的问题，同时核对 `W82-R5` 八服务候选分支与主线的差异。
+- **首轮工作**已修复样板依赖漏检，正复核跨计划物化席位和 `W82-R5` 八服务候选分支。
 - [24 个月滚动交付计划草案](docs/management/nlos-goal-delivery-plan.md)提出，由外部开发者在源码树外仅用发行制品和公开 SDK 构建应用，再由非开发者通过桌面授权、暂停、恢复任务并重新打开结果。
 - 本次评审尚无 `H8` 生产现场证据。[残余风险清单](docs/management/exit-unknown-risks.md)记录了物理掉电测试、跨主机规模和安装器签名等限制。
 

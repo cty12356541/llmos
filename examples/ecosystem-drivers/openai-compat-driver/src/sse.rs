@@ -146,6 +146,9 @@ pub struct StreamAggregator {
     pub finish_reason: Option<String>,
     /// Usage from the final `include_usage` chunk (when requested).
     pub usage: Option<crate::chat::ChatUsage>,
+    /// Reasoning tokens included in the reported completion count. Only a
+    /// complete usage block can supply a breakdown for host accounting.
+    pub reasoning_tokens: Option<u64>,
     /// Whether the `[DONE]` sentinel has been observed.
     pub done: bool,
     /// Number of chunk events consumed.
@@ -160,6 +163,7 @@ impl StreamAggregator {
             text: String::new(),
             finish_reason: None,
             usage: None,
+            reasoning_tokens: None,
             done: false,
             chunks: 0,
         }
@@ -182,6 +186,7 @@ impl StreamAggregator {
             && !usage.is_null()
         {
             self.usage = Some(crate::chat::ChatUsage::from_json(usage));
+            self.reasoning_tokens = reported_reasoning_tokens(usage);
         }
         let Some(choices) = value.get("choices").and_then(JsonValue::as_array) else {
             return Err(SseError::MalformedChunk(
@@ -200,6 +205,21 @@ impl StreamAggregator {
         }
         self.chunks = self.chunks.saturating_add(1);
         Ok(())
+    }
+}
+
+// Preserve the permissive display codec for partial usage chunks. Missing
+// counts must not become a billable all-zero report through its defaults.
+fn reported_reasoning_tokens(usage: &JsonValue) -> Option<u64> {
+    for field in ["prompt_tokens", "completion_tokens", "total_tokens"] {
+        usage.get(field)?.as_u64()?;
+    }
+    match usage.get("completion_tokens_details") {
+        None | Some(JsonValue::Null) => Some(0),
+        Some(JsonValue::Object(details)) => details
+            .get("reasoning_tokens")
+            .map_or(Some(0), JsonValue::as_u64),
+        Some(_) => None,
     }
 }
 
@@ -273,6 +293,7 @@ mod tests {
         assert_eq!(aggregate.text, "Hello");
         assert_eq!(aggregate.finish_reason.as_deref(), Some("stop"));
         assert_eq!(aggregate.usage.map(|usage| usage.total_tokens), Some(92));
+        assert_eq!(aggregate.reasoning_tokens, Some(0));
         assert!(aggregate.done);
         assert_eq!(aggregate.chunks, 3);
 
@@ -283,5 +304,27 @@ mod tests {
             id: None,
         };
         assert!(strict.fold_event(&bad).is_err());
+    }
+
+    #[test]
+    fn usage_breakdown_requires_complete_unsigned_counts() {
+        let mut aggregate = StreamAggregator::new();
+        for (usage, expected) in [
+            (
+                r#"{"prompt_tokens":3,"completion_tokens":7,"total_tokens":10,"completion_tokens_details":{"reasoning_tokens":2}}"#,
+                Some(2),
+            ),
+            (r#"{"completion_tokens":7,"total_tokens":10}"#, None),
+            (
+                r#"{"prompt_tokens":3,"completion_tokens":7,"total_tokens":10,"completion_tokens_details":{"reasoning_tokens":-1}}"#,
+                None,
+            ),
+        ] {
+            let wire = format!("data: {{\"choices\":[],\"usage\":{usage}}}\n\n");
+            for event in SseParser::new().push(wire.as_bytes()).unwrap() {
+                aggregate.fold_event(&event).unwrap();
+            }
+            assert_eq!(aggregate.reasoning_tokens, expected);
+        }
     }
 }

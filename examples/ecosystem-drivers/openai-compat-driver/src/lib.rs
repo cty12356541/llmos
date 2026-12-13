@@ -4,15 +4,13 @@
 //!
 //! - [`chat`]: `/v1/chat/completions` request/response codec;
 //! - [`sse`]: Server-Sent-Events stream parsing for `chat.completion.chunk`
-//!   deltas and `data: [DONE]` termination;
-//! - [`metering`]: five-dimension token accounting over the real
-//!   `nlos-resource` `ResourceAuthority` with request-digest-derived
-//!   idempotency keys (same-key replay, never double charge).
+//!   deltas, token usage reports and `data: [DONE]` termination.
+//!
+//! The host owns account credentials, prices and durable budget decisions.
 
 #![forbid(unsafe_code)]
 
 pub mod chat;
-pub mod metering;
 pub mod sse;
 
 use ecosystem_driver_kit::DriverExtensionDescriptor;
@@ -21,7 +19,6 @@ pub use chat::{
     ChatChoice, ChatCodecError, ChatCompletionRequest, ChatCompletionResponse, ChatMessage,
     ChatRole, ChatUsage,
 };
-pub use metering::{MeteredChatGateway, MeteringError};
 pub use sse::{
     DONE_SENTINEL, MAX_SSE_EVENT_BYTES, SseError, SseEvent, SseParser, StreamAggregator,
 };

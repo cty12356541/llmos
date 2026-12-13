@@ -189,7 +189,7 @@ P0 风险阻止 Stage 退出；P1 必须有 owner、缓解措施和明确复查�
 
 ## 11.3 阶段 E 管理入口（兼容制度与生态规模化，IN_PROGRESS）
 
-[2026-12-13 主线复核](./stage-e-progress.md#2026-12-13-主线证据复核)确认门禁 1 的样板应用独立性不满足，真实旧应用执行仍待验证。A–D 退出和 [W81 的工程验收](../evidence/stage-e/reviews/w81-stage-e-exit-gates.md)保留原范围。阶段 E 正式退出与长期 SABI 冻结均未签字。
+[2026-12-13 主线复核](./stage-e-progress.md#2026-12-13-主线证据复核)发现的内部依赖已拆除，[四个交付根树外构建](../evidence/stage-e/e-eco-002-isolated-builds-20261213.md)通过。门禁 1 的真实旧程序执行仍待验证。A–D 退出和 W81 工程验收保留原范围。阶段 E 正式退出与长期 SABI 冻结均未签字。
 
 - [总交付计划](./nlos-goal-delivery-plan.md)沿用 v0.5。新增 24 个月时间窗为 `PROPOSED`。先处理跨计划席位超额和禁用依赖漏检，核验 W82-R5 候选签认与合并树。按[前 90 天的三次验收](./nlos-goal-delivery-plan.md#前-90-天的三次验收)检查安装、桌面任务和故障恢复。
 - [当前声明](./claims.yaml)、[证据索引](./evidence-index.yaml)和[风险](./risks.yaml)按各自台账读取。现场 H8 尚无证据，规划日期不提升能力等级。

@@ -1,13 +1,13 @@
-//! Five-dimension token metering for the OpenAI-compatible gateway sample,
-//! backed by the real `nlos-resource` `ResourceAuthority` budget ledger
-//! (`[BUD-INT-001]`, `[BUD-ARITH-001]`) — the E0 `nlos-driver-llm-http`
-//! accounting pattern restated for a third-party adapter.
+//! Host-side metering for the OpenAI-compatible sample. The host retains
+//! sole access to the resource account and five-dimension budget ledger
+//! across both upgrade epochs (`[BUD-INT-001]`, `[BUD-ARITH-001]`).
 
 use nlos_resource::{
     ConsumeLlmTokensRequest, CreateAccountRequest, CreateLlmTokenBudgetRequest,
     LlmTokenConsumptionReceipt, LlmTokenLimits, ResourceAuthority, ResourceAuthorityError,
 };
 use nlos_types::{IdempotencyKey, OperationId, ResourceAccountId};
+use openai_compat_driver::StreamAggregator;
 use std::error::Error;
 use std::fmt;
 use std::path::Path;
@@ -17,7 +17,7 @@ const KEY_DOMAIN: &[u8] = b"llmos/openai-compat-driver/key/v1";
 /// Domain separator for deterministic operation ids.
 const OPERATION_DOMAIN: &[u8] = b"llmos/openai-compat-driver/operation/v1";
 
-/// The metered gateway adapter.
+/// Trusted accounting for one host-owned resource account.
 pub struct MeteredChatGateway {
     authority: ResourceAuthority,
     account: ResourceAccountId,
@@ -30,7 +30,7 @@ pub enum MeteringError {
     /// The underlying `ResourceAuthority` rejected the charge (including
     /// five-dimension budget exhaustion).
     Authority(ResourceAuthorityError),
-    /// The caller supplied a negative or overflowing cost split.
+    /// The usage report is missing, inconsistent or overflows during pricing.
     InvalidCostSplit,
 }
 
@@ -111,6 +111,36 @@ impl MeteredChatGateway {
         OperationId::from_bytes(short16(OPERATION_DOMAIN, request_digest))
     }
 
+    /// Verify the untrusted driver report before pricing it. The wire
+    /// completion count includes reasoning, whereas the ledger adds the
+    /// two categories separately.
+    pub fn charge_stream(
+        &self,
+        request_digest: &[u8; 32],
+        stream: &StreamAggregator,
+        consumed_at_ms: u64,
+    ) -> Result<LlmTokenConsumptionReceipt, MeteringError> {
+        let (true, Some(usage), Some(reasoning)) =
+            (stream.done, stream.usage, stream.reasoning_tokens)
+        else {
+            return Err(MeteringError::InvalidCostSplit);
+        };
+        if usage.prompt_tokens.checked_add(usage.completion_tokens) != Some(usage.total_tokens) {
+            return Err(MeteringError::InvalidCostSplit);
+        }
+        let completion = usage
+            .completion_tokens
+            .checked_sub(reasoning)
+            .ok_or(MeteringError::InvalidCostSplit)?;
+        self.charge_completion(
+            request_digest,
+            usage.prompt_tokens,
+            completion,
+            reasoning,
+            consumed_at_ms,
+        )
+    }
+
     /// Charges one completion against the budget. Retrying the same
     /// `request_digest` under the same account replays the durable receipt
     /// instead of double-charging (`KABI-UNCERTAIN-001`).
@@ -170,25 +200,16 @@ fn short16(domain: &[u8], input: &[u8; 32]) -> [u8; 16] {
 
 #[cfg(test)]
 mod tests {
-    use super::MeteredChatGateway;
+    use super::{MeteredChatGateway, MeteringError};
+    use crate::TempHostWorkspace;
     use ecosystem_driver_kit::domain_digest;
     use nlos_resource::{LlmBudgetDimension, LlmTokenLimits, ResourceAuthorityError};
 
-    fn temp_dir(label: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "openai-compat-driver-{label}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        dir
-    }
-
     #[test]
     fn metered_completions_charge_fail_closed_and_replay_idempotently() {
-        let root = temp_dir("metering");
+        let root = TempHostWorkspace::new("metering");
         let gateway = MeteredChatGateway::open(
-            &root,
+            root.path(),
             LlmTokenLimits {
                 max_prompt_tokens: 1_000,
                 max_completion_tokens: 500,
@@ -216,18 +237,103 @@ mod tests {
         let budget = gateway.budget().expect("budget");
         assert_eq!(budget.consumed_api_calls, 1);
         assert_eq!(budget.consumed_total_tokens, 900);
+        assert_eq!(budget.consumed_cost_microcredits, 500);
+        assert!(matches!(
+            gateway.charge_completion(&digest, 600, 241, 60, 1_150),
+            Err(MeteringError::Authority(
+                ResourceAuthorityError::IdempotencyConflict
+            ))
+        ));
 
         // Exhausting the total-token dimension fails closed.
         let over = domain_digest(b"llmos/test/request/v1", b"completion-2");
         assert!(matches!(
             gateway.charge_completion(&over, 200, 200, 0, 1_200),
-            Err(super::MeteringError::Authority(
+            Err(MeteringError::Authority(
                 ResourceAuthorityError::LlmTokenBudgetExhausted {
                     dimension: LlmBudgetDimension::TotalTokens,
                     ..
                 }
             ))
         ));
-        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(gateway.budget().unwrap(), budget);
+    }
+
+    #[test]
+    fn every_host_budget_dimension_denies_without_mutation() {
+        for dimension in LlmBudgetDimension::ALL {
+            let mut limits = LlmTokenLimits {
+                max_prompt_tokens: 600,
+                max_completion_tokens: 300,
+                max_total_tokens: 1_000,
+                max_api_calls: 1,
+                max_cost_microcredits: 500,
+            };
+            match dimension {
+                LlmBudgetDimension::PromptTokens => limits.max_prompt_tokens -= 1,
+                LlmBudgetDimension::CompletionTokens => limits.max_completion_tokens -= 1,
+                LlmBudgetDimension::TotalTokens => limits.max_total_tokens -= 1,
+                LlmBudgetDimension::ApiCalls => limits.max_api_calls -= 1,
+                LlmBudgetDimension::CostMicrocredits => limits.max_cost_microcredits -= 1,
+            }
+            let root = TempHostWorkspace::new("budget-denial");
+            let gateway = MeteredChatGateway::open(root.path(), limits, 100_000, 1_000)
+                .unwrap()
+                .with_price_per_kilotoken(500);
+            let before = gateway.budget().unwrap();
+            assert!(
+                matches!(
+                    gateway.charge_completion(&[1; 32], 600, 300, 100, 1_100),
+                    Err(MeteringError::Authority(ResourceAuthorityError::LlmTokenBudgetExhausted {
+                        dimension: exhausted, ..
+                    })) if exhausted == dimension
+                ),
+                "expected {dimension:?} exhaustion"
+            );
+            assert_eq!(gateway.budget().unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn invalid_stream_usage_and_arithmetic_overflow_never_charge() {
+        use openai_compat_driver::{ChatUsage, StreamAggregator};
+        let root = TempHostWorkspace::new("invalid-usage");
+        let gateway = MeteredChatGateway::open(
+            root.path(),
+            crate::step_b_n1_host::GATEWAY_LLM_TOKEN_LIMITS,
+            100_000,
+            1_000,
+        )
+        .unwrap()
+        .with_price_per_kilotoken(u64::MAX);
+        let before = gateway.budget().unwrap();
+        for (done, total, reasoning) in [
+            (false, 10, Some(2)),
+            (true, 10, None),
+            (true, 11, Some(2)),
+            (true, 10, Some(8)),
+        ] {
+            let stream = StreamAggregator {
+                done,
+                usage: Some(ChatUsage {
+                    prompt_tokens: 3,
+                    completion_tokens: 7,
+                    total_tokens: total,
+                }),
+                reasoning_tokens: reasoning,
+                ..Default::default()
+            };
+            assert!(matches!(
+                gateway.charge_stream(&[1; 32], &stream, 1_100),
+                Err(MeteringError::InvalidCostSplit)
+            ));
+        }
+        for prompt in [u64::MAX, 1_000] {
+            assert!(matches!(
+                gateway.charge_completion(&[1; 32], prompt, 1, 0, 1_100),
+                Err(MeteringError::InvalidCostSplit)
+            ));
+        }
+        assert_eq!(gateway.budget().unwrap(), before);
     }
 }

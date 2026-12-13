@@ -180,76 +180,16 @@ fn h7_adversarial_tampered_frozen_package_and_forged_certification_fail_closed()
         .expect("on-disk sealed N-1 baseline must remain completely untouched");
 }
 
+mod manifest_audit;
+
 #[test]
 fn h7_ecosystem_manifests_remain_free_of_private_kernel_crate_dependencies() {
-    let root = repo_root();
-    let forbidden_kernel_prefixes = [
-        "nlos-kernel",
-        "nlos-kabi",
-        "nlos-hal",
-        "nlos-mm",
-        "nlos-sched",
-        "nlos-arch",
-        "nlos-boot",
-        "nlos-wasm-sandbox",
-        "nlos-compat-shim",
-        "nlos-store-registry",
-        "nlos-publisher-trust",
-        "nlos-certify",
-    ];
-    let driver_extra_forbidden = [
-        "nlos-identity",
-        "nlos-capability",
-        "nlos-task",
-        "nlos-plan",
-        "nlos-application",
-        "nlos-slice-k",
-    ];
-
-    for (rel_manifest, is_driver) in [
-        ("examples/ecosystem-apps/Cargo.toml", false),
-        (
-            "examples/ecosystem-apps/knowledge-observatory-app/Cargo.toml",
-            false,
-        ),
-        ("examples/ecosystem-apps/field-survey-app/Cargo.toml", false),
-        ("examples/ecosystem-drivers/Cargo.toml", true),
-        (
-            "examples/ecosystem-drivers/ecosystem-driver-kit/Cargo.toml",
-            true,
-        ),
-        (
-            "examples/ecosystem-drivers/mcp-bridge-driver/Cargo.toml",
-            true,
-        ),
-        (
-            "examples/ecosystem-drivers/openai-compat-driver/Cargo.toml",
-            true,
-        ),
-    ] {
-        let content =
-            fs::read_to_string(root.join(rel_manifest)).expect("read ecosystem Cargo.toml");
-        for line in content.lines() {
-            let trimmed = line.trim();
-            if trimmed.starts_with('#') {
-                continue;
-            }
-            for forbidden in &forbidden_kernel_prefixes {
-                assert!(
-                    !trimmed.contains(forbidden),
-                    "[KABI-SVC-001] forbidden private kernel crate {forbidden:?} referenced in {rel_manifest}: {trimmed}"
-                );
-            }
-            if is_driver {
-                for forbidden in &driver_extra_forbidden {
-                    assert!(
-                        !trimmed.contains(forbidden),
-                        "[DRV-PROTO-001] userland driver manifest {rel_manifest} must not link internal host authority crate {forbidden:?}: {trimmed}"
-                    );
-                }
-            }
-        }
-    }
+    let violations = manifest_audit::violations(&repo_root());
+    assert!(
+        violations.is_empty(),
+        "[ADR-0027 §2.4]\n{}",
+        violations.join("\n")
+    );
 }
 
 #[test]

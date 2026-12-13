@@ -1,30 +1,50 @@
-# ecosystem-apps — W80-E6B 第三方多组件参考 Application 样板
+# 两个可独立构建的参考应用
 
-Stage E `E6`(`ADR-0027` §2.4)的解耦第三方参考生态样板之一:两个独立"发布者"的多组件
-Application,仅依赖公开权威 crate(starter-assistant-app 先例),零新增第三方依赖
-(`ed25519-dalek` / `sha2` 沿用既有版本)。
+从仓库根目录运行。两个命令行程序使用标准库和 `sha2`。输入为不带表头的 UTF-8 TSV，最多 1 MiB。输出最后一行为前面全部字节的 SHA-256。格式错误或记录重复时退出 2，标准输出为空。
 
-| Crate | 形态 | 规格覆盖 |
-|---|---|---|
-| `knowledge-observatory-app` | 知识观测站:多角色任务 DAG `harvest→index→publish`(升级追加 `verify`),五维 LLM 预算、Artifact 血缘、SameMajor 热升级与干净卸载 | `PKG-MULTI-001` / `PKG-SEP-001` / `PKG-IMM-001` / `PKG-SEED-001` |
-| `field-survey-app` | 野外巡检记录站:DAG `plan-route→collect-notes→sync-notes`(升级追加 `review-notes`),含 SameMinor 拒绝与冻结节点改写拒绝负向门 | 同上 |
-| `n1-baseline-sealer` | N-1 基准封存器:`nlos-publisher-trust` 三级证书链 + `nlos-certify` 四门认证 + `nlos-store-registry` OCI 目录封存(Candidate→Stable)与封存清单落盘 | `ADR-0027` §2.4 步骤 A |
+## 巡检报告
 
-每个 App 包树声明 6 个多角色 entry(executable + background-service + driver 桥 +
-UI surface 卡 + 2 个只读 seed),商店封存时映射满五类 `StoreComponentKind` 槽位。
+每行给出路线、检查项、状态和备注。同一路线下检查项唯一。状态取 `ok`、`issue` 或 `pending`。报告按路线汇总，再列出各检查项。
 
-## 封存 N-1 冻结签名基准(一条命令)
-
-```bash
-bash examples/ecosystem-apps/seal-n1-baseline.sh
+```sh
+printf 'north\tgate\tissue\tloose hinge\nnorth\tmeter\tok\tstable\n' |
+  cargo run --quiet --locked --manifest-path examples/ecosystem-apps/Cargo.toml -p field-survey-app
 ```
 
-产物:各 example `sealed/` 下的 `.nlos-pkg`(v1.0.0 + v1.1.0)、四门认证 JSON 与
-store-seal 封存记录(字节确定性,重跑哈希不变)。
+首行应为 `records=2 routes=1 ok=1 issue=1 pending=0`。
 
-## 验证
+## 知识索引
 
-```bash
-cd examples/ecosystem-apps
-cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+每行给出唯一 ID、标题和正文。ID 最长 128 字节。程序提取首句并按文档汇总标题和正文的词频，单词按连续字母和数字识别，统一小写。连续中文按同一词项处理。
+
+```sh
+printf 'a\tRust notes\tSafe data. More text.\nb\tSafety\tSafe tools.\n' |
+  cargo run --quiet --locked --manifest-path examples/ecosystem-apps/Cargo.toml -p knowledge-observatory-app
 ```
+
+首行应为 `documents=2 terms=8 tokens=9`。
+
+## 在仓库外复验
+
+首次预取两个工作区锁定的全平台依赖。随后验证脚本使用独立临时目录和空构建目录离线编译，核对应用输出、错误路径和两个[驱动](../ecosystem-drivers/)的测试。只复制交付包的清单与源码，应用临时工作区移除两个仓内工具并裁剪锁文件副本。脚本还会比较迁出前后 Cargo 实际解析的包名、版本和来源。
+
+```sh
+cargo fetch --locked --manifest-path examples/ecosystem-apps/Cargo.toml
+cargo fetch --locked --manifest-path examples/ecosystem-drivers/Cargo.toml
+python3 -B scripts/verify_ecosystem_isolated.py
+```
+
+## 仓内生命周期测试
+
+[测试宿主](ecosystem-app-host/src/bin/)保管身份、安装、权限、预算和升级流程。它从已安装的种子读取巡检清单和知识来源，调用当前应用库，写入 Artifact，升级后重开并核对原报告。知识来源是本地测试数据，无需联网。两个宿主的 `--root` 参数各自需要独立的测试目录。
+
+```sh
+cargo test --locked --workspace --manifest-path examples/ecosystem-apps/Cargo.toml
+cargo run --locked --manifest-path examples/ecosystem-apps/Cargo.toml --bin field-survey-host
+cargo run --locked --manifest-path examples/ecosystem-apps/Cargo.toml --bin knowledge-observatory-host
+python3 -B scripts/run_road_e001_upgrade_matrix.py
+```
+
+每份历史包树含可执行入口、后台服务、驱动桥、界面卡和两个只读种子。升级门核对 `sealed/` 下 8 个签名包和其他 8 份记录。历史包里的入口仍为测试载荷。当前程序的树外编译和运行不能证明旧二进制在新宿主上执行了同样的业务。
+
+[基线封存器](n1-baseline-sealer/)和 [封存脚本](seal-n1-baseline.sh)仅用于生成基线。日常验收保留既有封存，禁止重新打包或签名。

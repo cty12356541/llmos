@@ -1,0 +1,33 @@
+[package]
+name = "ecosystem-app-host"
+description = "Hosts the two ecosystem reference applications in privileged lifecycle and upgrade tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+field-survey-app = { path = "../field-survey-app" }
+knowledge-observatory-app = { path = "../knowledge-observatory-app" }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
+nlos-application = { path = "../../../crates/nlos-application" }
+nlos-artifact = { path = "../../../crates/nlos-artifact" }
+nlos-identity = { path = "../../../crates/nlos-identity" }
+nlos-plan = { path = "../../../crates/nlos-plan" }
+nlos-resource = { path = "../../../crates/nlos-resource" }
+nlos-slice-k = { path = "../../../crates/nlos-slice-k" }
+nlos-task = { path = "../../../crates/nlos-task" }
+nlos-types = { path = "../../../crates/nlos-types" }
+sha2 = { version = "0.11.0", default-features = false }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "field-survey-host"
+path = "src/bin/field-survey-host.rs"
+
+[[bin]]
+name = "knowledge-observatory-host"
+path = "src/bin/knowledge-observatory-host.rs"

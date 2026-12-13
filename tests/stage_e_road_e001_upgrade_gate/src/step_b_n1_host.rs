@@ -63,10 +63,11 @@ use nlos_types::{
     ResourceAccountId, SemanticEventId, TaskId, TaskNodeId, TaskPlanId,
 };
 use openai_compat_driver::{
-    ChatCompletionRequest, ChatMessage, ChatRole, DONE_SENTINEL, MeteredChatGateway, SseParser,
-    StreamAggregator, request_digest,
+    ChatCompletionRequest, ChatMessage, ChatRole, DONE_SENTINEL, SseParser, StreamAggregator,
+    request_digest,
 };
 
+use crate::metering::MeteredChatGateway;
 use crate::step_a_frozen_seal::{
     ParsedStoreSealRecord, StepAFrozenSealReceipt, VerifiedFrozenSample,
     provision_store_governance_catalog,
@@ -1622,7 +1623,7 @@ fn exercise_openai_compat_gateway_on_n1(
                 content: "Checkpoint N-1 baseline.".to_owned(),
             },
         ],
-        max_tokens: Some(256),
+        max_tokens: Some(512),
         temperature: Some(0.0),
         stream: true,
         stream_options_include_usage: true,
@@ -1640,6 +1641,7 @@ fn exercise_openai_compat_gateway_on_n1(
     let sse_stream = format!(
         "data: {{\"id\":\"chatcmpl-n1\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"N-1 \"}},\"finish_reason\":null}}]}}\n\n\
          data: {{\"id\":\"chatcmpl-n1\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"baseline sealed\"}},\"finish_reason\":\"stop\"}}]}}\n\n\
+         data: {{\"id\":\"chatcmpl-n1\",\"choices\":[],\"usage\":{{\"prompt_tokens\":600,\"completion_tokens\":400,\"total_tokens\":1000,\"completion_tokens_details\":{{\"reasoning_tokens\":100}}}}}}\n\n\
          data: {DONE_SENTINEL}\n\n"
     );
     let mut parser = SseParser::new();
@@ -1658,16 +1660,14 @@ fn exercise_openai_compat_gateway_on_n1(
             aggregator.done, aggregator.text
         ));
     }
-    let aggregated_text = aggregator.text;
-
     let req_digest_1 = request_digest(&chat_req.model, chat_req.messages.len(), chat_req.stream);
     let receipt_1 = gateway
-        .charge_completion(&req_digest_1, 600, 300, 100, SEAL_T0_MS + 13_000)
-        .map_err(|err| format!("charge_completion #1: {err}"))?;
+        .charge_stream(&req_digest_1, &aggregator, SEAL_T0_MS + 13_000)
+        .map_err(|err| format!("charge_stream #1: {err}"))?;
     // Idempotent replay under the exact same `request_digest` must not double-charge.
     let replay_1 = gateway
-        .charge_completion(&req_digest_1, 600, 300, 100, SEAL_T0_MS + 13_000)
-        .map_err(|err| format!("charge_completion #1 replay: {err}"))?;
+        .charge_stream(&req_digest_1, &aggregator, SEAL_T0_MS + 13_000)
+        .map_err(|err| format!("charge_stream #1 replay: {err}"))?;
     if replay_1.receipt_id != receipt_1.receipt_id {
         return Err(
             "same-digest MeteredChatGateway replay returned different receipt_id".to_owned(),
@@ -1684,15 +1684,17 @@ fn exercise_openai_compat_gateway_on_n1(
         .map_err(|err| format!("gateway.budget(): {err}"))?;
     if budget.consumed_prompt_tokens != 1_400
         || budget.consumed_completion_tokens != 700
+        || budget.consumed_reasoning_tokens != 300
         || budget.consumed_total_tokens != 2_400
         || budget.consumed_api_calls != 2
+        || budget.consumed_cost_microcredits != 3 * GATEWAY_PRICE_PER_KILOTOKEN
     {
         return Err(format!(
             "unexpected 5-D LlmTokenBudget after N-1: {budget:?}"
         ));
     }
 
-    Ok((req_digest_1, aggregated_text, budget))
+    Ok((req_digest_1, aggregator.text, budget))
 }
 
 #[allow(clippy::too_many_lines)]

@@ -140,10 +140,25 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace
 
+      - name: Fetch locked example dependencies for all targets
+        run: |
+          cargo fetch --locked --manifest-path examples/ecosystem-apps/Cargo.toml
+          cargo fetch --locked --manifest-path examples/ecosystem-drivers/Cargo.toml
+
       - name: Test Stage E ROAD-E-001 zero-recompile host upgrade gate
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
-        run: python scripts/run_road_e001_upgrade_matrix.py
+        run: |
+          python scripts/run_road_e001_upgrade_matrix.py --self-test
+          python scripts/run_road_e001_upgrade_matrix.py
+
+      - name: Test reference apps and drivers inside and outside the source tree
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          cargo test --locked --workspace --manifest-path examples/ecosystem-apps/Cargo.toml
+          cargo test --locked --workspace --manifest-path examples/ecosystem-drivers/Cargo.toml
+          python scripts/verify_ecosystem_isolated.py
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -151,13 +166,18 @@ jobs:
       - name: Clippy Stage E ROAD-E-001 upgrade gate
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
-        run: cargo clippy --manifest-path tests/stage_e_road_e001_upgrade_gate/Cargo.toml --all-targets -- -D warnings
+        run: |
+          cargo clippy --locked --manifest-path tests/stage_e_road_e001_upgrade_gate/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --locked --manifest-path examples/ecosystem-apps/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo clippy --locked --manifest-path examples/ecosystem-drivers/Cargo.toml --workspace --all-targets -- -D warnings
 
       - name: Rustfmt
         if: runner.os == 'Linux'
         run: |
           cargo fmt --all -- --check
           cargo fmt --manifest-path tests/stage_e_road_e001_upgrade_gate/Cargo.toml -p stage-e-road-e001-upgrade-gate -- --check
+          cargo fmt --manifest-path examples/ecosystem-apps/Cargo.toml --all -- --check
+          cargo fmt --manifest-path examples/ecosystem-drivers/Cargo.toml --all -- --check
 
       - name: Upload W82 native service evidence
         if: always()

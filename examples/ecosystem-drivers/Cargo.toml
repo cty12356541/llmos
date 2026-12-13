@@ -1,5 +1,4 @@
-# W80-E6B 第三方用户态 Driver 参考样板工作区(独立 workspace 根,starter-assistant-app 先例)。
-# 只 path 依赖仓库内公共 crate 与 ecosystem-driver-kit;零新增第三方依赖。
+# 两个用户态驱动仅共享公开的数据与协议工具。权威计量留在宿主。
 [workspace]
 members = [
     "ecosystem-driver-kit",

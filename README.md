@@ -87,7 +87,7 @@ The Tauri 2 desktop ([ADR-0025](docs/management/adrs/0025-stage-d-hybrid-desktop
 
 ## Current status
 
-Stages A–D exited within their reviewed scopes. The [2026-12-13 review of `main`](docs/management/stage-e-progress.md#2026-12-13-主线证据复核) found that the reference apps fail the independence requirement in Stage E gate 1.
+Stages A–D exited within their reviewed scopes. The [four reference packages](docs/evidence/stage-e/e-eco-002-isolated-builds-20261213.md) now build outside the checkout. Stage E gate 1 still needs a run of the original application binary after the host upgrade.
 
 | Stage | Reviewed scope | Status |
 |---|---|---|
@@ -98,7 +98,7 @@ Stages A–D exited within their reviewed scopes. The [2026-12-13 review of `mai
 | **E** | [Compatibility and ecosystem](docs/management/stage-e-progress.md) | `IN_PROGRESS` |
 
 - The [W81 review](docs/evidence/stage-e/reviews/w81-stage-e-exit-gates.md) recorded `E0`–`E7` as complete and accepted gates 1–5 on that baseline. The maintainer has yet to sign off on Stage E exit or the long-term SABI v1.0 freeze.
-- **First priorities** are to enforce the global materialization limit across plans and catch reference app dependencies forbidden by [ADR-0027](docs/management/adrs/0027-stage-e-sabi-long-term-compatibility-and-store-governance.md). In parallel, reviewers will check the eight-service `W82-R5` candidate against `main`.
+- The first cycle closed the missed dependency checks. Review continues on cross-plan materialization limits and the eight-service `W82-R5` candidate.
 - The [proposed rolling 24-month delivery plan](docs/management/nlos-goal-delivery-plan.md) asks an external developer to build an app outside the source tree using only release artifacts and the public SDK. A non-developer would then authorize, pause and resume a task from the desktop and reopen its result.
 - The review found no `H8` production evidence. The [residual risk register](docs/management/exit-unknown-risks.md) tracks remaining limits on physical power-loss testing, cross-host scale and installer signing.
 

@@ -155,10 +155,11 @@ use nlos_types::{
 use nlos_wasm_sandbox::process::{HostProcessRequest, run_isolated_host, spawn_env_audit};
 use nlos_wasm_sandbox::profile::{PreopenGrant, SandboxProfile};
 use nlos_wasm_sandbox::{HostOutcome, HostReport};
-use openai_compat_driver::{MeteredChatGateway, request_digest};
+use openai_compat_driver::request_digest;
 use prost::Message;
 use sha2::{Digest, Sha256};
 
+use crate::metering::MeteredChatGateway;
 use crate::step_b_n1_host::{
     GATEWAY_INITIAL_CREDIT, GATEWAY_LLM_TOKEN_LIMITS, GATEWAY_PRICE_PER_KILOTOKEN,
     InstalledN1SampleRecord, OBSERVATORY_HOLDER_SEED, OBSERVATORY_NODE_BUILD_INDEX,

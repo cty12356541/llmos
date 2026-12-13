@@ -9,12 +9,11 @@ Mechanically verifies:
 2. Cross-check of every frozen `v1.0.0.nlos-pkg` and `v1.1.0.nlos-pkg` against
    its committed `.v1.0.0.store-seal.txt` governance seal (`artifact = ...` and
    `# artifact = ...` lines) and canonical frozen digest table.
-3. Ecosystem `Cargo.toml` manifest purity audit (`[KABI-SVC-001]`,
-   `[SABI-CONFORM-001]`, `[DRV-PROTO-001]`): zero private kernel crate
-   dependencies in `examples/ecosystem-apps/**` or `examples/ecosystem-drivers/**`,
-   and zero internal host SQLite authority crate dependencies in userland drivers.
+3. ADR-0027 §2.4 dependency isolation. Follow Cargo's local path edges from
+   each delivered app and driver, including aliases and workspace dependencies.
+   The sealer and host harnesses are separate from the delivered packages.
 4. Execution of the detached standalone Cargo upgrade gate workspace:
-   `cargo test --manifest-path tests/stage_e_road_e001_upgrade_gate/Cargo.toml`
+   `cargo test --locked --manifest-path tests/stage_e_road_e001_upgrade_gate/Cargo.toml`
 5. Post-run SHA-256 and byte-length snapshot equality (`pre == post`,
    `zero_recompile_verified == True`): 0 bytes modified, recompiled, or
    re-signed across all 16 sealed `N-1` baseline files.
@@ -35,7 +34,32 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from .verify_ecosystem_isolated import APPS, DRIVERS, closure
+else:
+    from verify_ecosystem_isolated import APPS, DRIVERS, closure
+
 GATE_MANIFEST_REL = "tests/stage_e_road_e001_upgrade_gate/Cargo.toml"
+
+# Adding unit tests to the host must not mask a missing or ignored upgrade case.
+REQUIRED_TESTS = {
+    "step_a_frozen_n1_baseline_seals_certifications_and_cas_promotions_verify",
+    "step_c_kabi_internal_refactor_insulates_frozen_n1_sabi_wire_responses",
+    "step_c_compat_ver_002_rejects_unknown_major_critical_ext_and_tombstones_while_preserving_unknown_fields",
+    "h7_adversarial_tampered_frozen_package_and_forged_certification_fail_closed",
+    "h7_ecosystem_manifests_remain_free_of_private_kernel_crate_dependencies",
+    "manifest_audit::rejects_private_app_and_driver_edges_but_ignores_unrelated_host_members",
+    "manifest_audit::rejects_resolved_registry_patches_on_native_and_other_targets",
+    "metering::tests::invalid_stream_usage_and_arithmetic_overflow_never_charge",
+    "metering::tests::metered_completions_charge_fail_closed_and_replay_idempotently",
+    "metering::tests::every_host_budget_dimension_denies_without_mutation",
+    "full_road_e001_n1_to_n_zero_recompile_cross_version_upgrade_chain",
+}
+
+
+def missing_cases(stdout: str) -> list[str]:
+    passed = set(re.findall(r"^test (\S+) \.\.\. ok$", stdout, re.MULTILINE))
+    return sorted(REQUIRED_TESTS - passed)
 
 FROZEN_SAMPLES: tuple[dict[str, Any], ...] = (
     {
@@ -140,38 +164,13 @@ FROZEN_SAMPLES: tuple[dict[str, Any], ...] = (
     },
 )
 
-FORBIDDEN_KERNEL_CRATES: tuple[str, ...] = (
-    "nlos-kernel",
-    "nlos-kabi",
-    "nlos-hal",
-    "nlos-mm",
-    "nlos-sched",
-    "nlos-arch",
-    "nlos-boot",
-    "nlos-wasm-sandbox",
-    "nlos-compat-shim",
-    "nlos-store-registry",
-    "nlos-publisher-trust",
-    "nlos-certify",
-)
-
-FORBIDDEN_DRIVER_HOST_AUTHORITY_CRATES: tuple[str, ...] = (
-    "nlos-identity",
-    "nlos-capability",
-    "nlos-task",
-    "nlos-plan",
-    "nlos-application",
-    "nlos-slice-k",
-)
-
-ECOSYSTEM_MANIFESTS: tuple[tuple[str, bool], ...] = (
-    ("examples/ecosystem-apps/Cargo.toml", False),
-    ("examples/ecosystem-apps/knowledge-observatory-app/Cargo.toml", False),
-    ("examples/ecosystem-apps/field-survey-app/Cargo.toml", False),
-    ("examples/ecosystem-drivers/Cargo.toml", True),
-    ("examples/ecosystem-drivers/ecosystem-driver-kit/Cargo.toml", True),
-    ("examples/ecosystem-drivers/mcp-bridge-driver/Cargo.toml", True),
-    ("examples/ecosystem-drivers/openai-compat-driver/Cargo.toml", True),
+# No standalone Rust SDK has been approved inside the host crate tree.
+# The two example tooling packages and the test host are never delivery inputs.
+HOST_PATHS = (
+    "crates",
+    "examples/ecosystem-apps/n1-baseline-sealer",
+    "examples/ecosystem-apps/ecosystem-app-host",
+    "tests/stage_e_road_e001_upgrade_gate",
 )
 
 TEST_RESULT_RE = re.compile(
@@ -321,45 +320,91 @@ def verify_zero_drift(
     return drifted
 
 
-def audit_manifest_text_purity(manifest_text: str, is_driver: bool) -> list[str]:
+def _cargo_member(manifest: Path) -> dict[str, Any]:
+    """Use Cargo's expanded declarations without downloading registry packages."""
+    proc = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline",
+         "--locked", "--manifest-path", str(manifest)],
+        capture_output=True, encoding="utf-8", check=False,
+    )
+    if proc.returncode:
+        raise ValueError(f"Cargo metadata failed for {manifest}: {proc.stderr.strip()}")
+    for package in json.loads(proc.stdout)["packages"]:
+        if Path(package["manifest_path"]).resolve(strict=True) == manifest:
+            return package
+    raise ValueError(f"not a Cargo package: {manifest}")
+
+
+def _declared_violations(root: Path) -> list[str]:
+    """Check all declared local edges, even optional, build, dev and other-target ones.
+
+    Cargo reports the actual package name in `name` and any alias in `rename`.
+    Only the four delivery roots seed traversal. A workspace sibling must not
+    taint a sample unless it is reachable, including through a shared kit.
+    """
+    hosts = tuple((root / path).resolve() for path in HOST_PATHS)
     violations: list[str] = []
-    for line_no, raw_line in enumerate(manifest_text.splitlines(), start=1):
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        for forbidden in FORBIDDEN_KERNEL_CRATES:
-            if forbidden in stripped:
-                violations.append(
-                    f"line {line_no}: forbidden private kernel dependency {forbidden!r}"
-                )
-        if is_driver:
-            for forbidden in FORBIDDEN_DRIVER_HOST_AUTHORITY_CRATES:
-                if forbidden in stripped:
-                    violations.append(
-                        f"line {line_no}: forbidden host authority dependency {forbidden!r} in userland driver"
-                    )
-    return violations
+    for sample in FROZEN_SAMPLES:
+        rel = sample["sample_dir"] + "/Cargo.toml"
+        pending = [(root / rel, (sample["label"],))]
+        seen: set[tuple[Path, str]] = set()
+        try:
+            while pending:
+                path, chain = pending.pop()
+                manifest = path.resolve(strict=True)
+                key = (manifest, chain[-1])
+                if key in seen:
+                    continue
+                seen.add(key)
+                if any(host in manifest.parents for host in hosts):
+                    raise ValueError(f"delivery manifest belongs to a host: {manifest}")
+                package = _cargo_member(manifest)
+                if package["name"] != chain[-1]:
+                    raise ValueError(f"package name mismatch at {manifest}: {chain[-1]}")
+                for dep in package["dependencies"]:
+                    name = dep["name"]
+                    edge = (*chain, name)
+                    target = None
+                    if "path" in dep:
+                        target = (Path(dep["path"]) / "Cargo.toml").resolve(strict=True)
+                    if name.startswith(("nlos-", "nlos_")) or (
+                        target and any(host in target.parents for host in hosts)
+                    ):
+                        violations.append(f"{rel}: forbidden host dependency: {' -> '.join(edge)}")
+                    elif target:
+                        pending.append((target, edge))
+                    elif not dep["source"]:
+                        raise ValueError(f"dependency has no source: {' -> '.join(edge)}")
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            violations.append(f"{rel}: dependency audit failed: {exc}")
+    return sorted(violations)
 
 
 def audit_workspace_ecosystem_manifests(root: Path) -> list[str]:
-    violations: list[str] = []
-    for rel_manifest, is_driver in ECOSYSTEM_MANIFESTS:
-        manifest_path = root / rel_manifest
-        if not manifest_path.is_file():
-            violations.append(f"missing ecosystem Cargo.toml: {rel_manifest}")
-            continue
-        text = manifest_path.read_text(encoding="utf-8")
-        for item in audit_manifest_text_purity(text, is_driver=is_driver):
-            violations.append(f"{rel_manifest}: {item}")
-    return violations
+    """Require both declaration and all-target resolution checks for a pass."""
+    errors = _declared_violations(root)
+    if errors:
+        return errors
+    for family, roots in (("apps", APPS), ("drivers", DRIVERS)):
+        workspace = root / "examples" / f"ecosystem-{family}"
+        try:
+            # Respect Cargo's own network policy when warming an empty cache.
+            closure(workspace, roots, locked=True, offline=False)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+            errors.append(f"ecosystem-{family}: resolved dependency audit failed: {exc}")
+    return errors
 
 
 def run_cargo_upgrade_gate(root: Path) -> dict[str, Any]:
     cmd = [
         "cargo",
         "test",
+        "--locked",
         "--manifest-path",
         GATE_MANIFEST_REL,
+        "--",
+        "--color=never",
+        "--format=pretty",
     ]
     t0 = time.monotonic()
     proc = subprocess.run(
@@ -388,6 +433,7 @@ def run_cargo_upgrade_gate(root: Path) -> dict[str, Any]:
         "passed_tests": passed_total,
         "failed_tests": failed_total,
         "ignored_tests": ignored_total,
+        "missing_cases": missing_cases(proc.stdout),
         "stdout": proc.stdout,
         "stderr": proc.stderr,
     }
@@ -410,7 +456,7 @@ def execute_upgrade_matrix(root: Path) -> tuple[int, dict[str, Any]]:
     cargo_passed = (
         cargo_outcome["returncode"] == 0
         and cargo_outcome["failed_tests"] == 0
-        and cargo_outcome["passed_tests"] >= 6
+        and not cargo_outcome["missing_cases"]
     )
     overall_ok = (
         zero_recompile_verified
@@ -455,6 +501,7 @@ def execute_upgrade_matrix(root: Path) -> tuple[int, dict[str, Any]]:
             "passed_tests": cargo_outcome["passed_tests"],
             "failed_tests": cargo_outcome["failed_tests"],
             "ignored_tests": cargo_outcome["ignored_tests"],
+            "missing_cases": cargo_outcome["missing_cases"],
         },
         "frozen_packages": frozen_packages_summary,
     }
@@ -500,6 +547,8 @@ def render_human_report(report: dict[str, Any]) -> str:
         lines.append(f"Post-run seal errors: {report['post_seal_errors']}")
     if report["manifest_purity_violations"]:
         lines.append(f"Manifest violations: {report['manifest_purity_violations']}")
+    if report["cargo_gate"]["missing_cases"]:
+        lines.append(f"Required cases missing: {report['cargo_gate']['missing_cases']}")
     if "cargo_stdout_tail" in report:
         lines.append("--- cargo stdout (tail) ---")
         lines.append(report["cargo_stdout_tail"])
@@ -591,21 +640,99 @@ class RoadE001MatrixSelfTests(unittest.TestCase):
             self.assertEqual(len(seal_errors), 1)
             self.assertIn("digest mismatch", seal_errors[0])
 
-    def test_ecosystem_manifest_purity_audit_passes_live_and_catches_kernel_dep(self) -> None:
-        root = repo_root()
-        self.assertEqual(audit_workspace_ecosystem_manifests(root), [])
+    def test_unrelated_passes_do_not_replace_an_ignored_upgrade(self) -> None:
+        log = "\n".join(f"test {case} ... ok" for case in REQUIRED_TESTS)
+        self.assertEqual(missing_cases(log), [])
+        for case in REQUIRED_TESTS:
+            partial = log.replace(f"{case} ... ok", f"{case} ... ignored")
+            self.assertEqual(missing_cases(partial + "\ntest host::other ... ok"), [case])
 
-        bad_app_toml = '[dependencies]\nnlos-kabi = { path = "../../crates/nlos-kabi" }\n'
-        app_violations = audit_manifest_text_purity(bad_app_toml, is_driver=False)
-        self.assertEqual(len(app_violations), 1)
-        self.assertIn("nlos-kabi", app_violations[0])
+    def test_ecosystem_manifest_purity_live(self) -> None:
+        self.assertEqual(_declared_violations(repo_root()), [])
 
-        bad_drv_toml = (
-            '[dependencies]\nnlos-capability = { path = "../../crates/nlos-capability" }\n'
-        )
-        drv_violations = audit_manifest_text_purity(bad_drv_toml, is_driver=True)
-        self.assertEqual(len(drv_violations), 1)
-        self.assertIn("nlos-capability", drv_violations[0])
+    def test_rejects_registry_patch_even_for_other_targets(self) -> None:
+        for table in ("dependencies", "target.'cfg(windows)'.dependencies"):
+            with self.subTest(table=table), tempfile.TemporaryDirectory() as tmp:
+                workspace = Path(tmp) / "apps"
+                for name in (*APPS, "ordinary"):
+                    directory = workspace / name if name in APPS else Path(tmp) / "crates" / name
+                    (directory / "src").mkdir(parents=True)
+                    (directory / "src/lib.rs").touch()
+                    dependency = f'[{table}]\nordinary="=0.1.0"\n' if name == APPS[0] else ""
+                    (directory / "Cargo.toml").write_text(
+                        f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2024"\n'
+                        + dependency, encoding="utf-8",
+                    )
+                (workspace / "Cargo.toml").write_text(
+                    '[workspace]\nmembers=["*"]\nresolver="3"\n[patch.crates-io]\n'
+                    'ordinary={path="../crates/ordinary"}\n', encoding="utf-8",
+                )
+                with self.assertRaisesRegex(ValueError, "field-survey-app -> ordinary"):
+                    closure(workspace, APPS, locked=False)
+
+    def test_ecosystem_cargo_paths_and_aliases(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="road-e001-deps-") as tmp:
+            root = Path(tmp)
+
+            def package(rel: str, name: str, deps: str = "") -> None:
+                folder = root / rel
+                (folder / "src").mkdir(parents=True, exist_ok=True)
+                (folder / "src/lib.rs").touch()
+                (folder / "Cargo.toml").write_text(
+                    f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2024"\n'
+                    'description="nlos-task is forbidden"\n# nlos-cell\n' + deps,
+                    encoding="utf-8",
+                )
+
+            for sample in FROZEN_SAMPLES:
+                package(sample["sample_dir"], sample["label"])
+            for family in ("apps", "drivers"):
+                (root / f"examples/ecosystem-{family}/Cargo.toml").write_text(
+                    '[workspace]\nmembers=["*"]\nresolver="3"\n'
+                    '[workspace.dependencies]\n'
+                    'alias={package="nlos-task",path="../../private/task"}\n',
+                    encoding="utf-8",
+                )
+            package("private/task", "nlos-task")
+            package("private/cell", "nlos-cell")
+            package("crates/internal", "ordinary")
+            package("examples/ecosystem-apps/n1-baseline-sealer", "n1-baseline-sealer",
+                    "[dependencies]\nalias.workspace=true\n")
+            package("examples/ecosystem-apps/ecosystem-app-host", "ecosystem-app-host")
+            package("tests/stage_e_road_e001_upgrade_gate", "test-host")
+            kit = "examples/ecosystem-drivers/ecosystem-driver-kit"
+            package(kit, "ecosystem-driver-kit", '[dependencies]\nsha2="0.11"\n')
+            package("examples/ecosystem-drivers/mcp-bridge-driver", "mcp-bridge-driver",
+                    '[dependencies]\necosystem-driver-kit={path="../ecosystem-driver-kit"}\n')
+            self.assertEqual(_declared_violations(root), [])
+
+            package("examples/ecosystem-apps/field-survey-app", "field-survey-app",
+                    "[build-dependencies]\nalias.workspace=true\n"
+                    'tool={package="ecosystem-app-host",path="../ecosystem-app-host"}\n'
+                    'n1-baseline-sealer={path="../n1-baseline-sealer"}\n')
+            package("examples/ecosystem-apps/knowledge-observatory-app", "knowledge-observatory-app",
+                    '[dependencies]\nordinary={path="../../../crates/internal"}\n')
+            package(kit, "ecosystem-driver-kit",
+                    '[target.\'cfg(windows)\'.dependencies]\n'
+                    'renamed={package="nlos-cell",path="../../../private/cell",optional=true}\n')
+            package("examples/ecosystem-drivers/openai-compat-driver", "openai-compat-driver",
+                    "[dev-dependencies]\nalias.workspace=true\n"
+                    'test-host={path="../../../tests/stage_e_road_e001_upgrade_gate"}\n'
+                    'remote={package="nlos-resource",version="0.1"}\n')
+            errors = _declared_violations(root)
+            self.assertEqual(len(errors), 8, errors)
+            for edge in (
+                "field-survey-app -> nlos-task",
+                "field-survey-app -> ecosystem-app-host",
+                "field-survey-app -> n1-baseline-sealer",
+                "knowledge-observatory-app -> ordinary",
+                "mcp-bridge-driver -> ecosystem-driver-kit -> nlos-cell",
+                "openai-compat-driver -> nlos-task",
+                "openai-compat-driver -> test-host",
+                "openai-compat-driver -> nlos-resource",
+            ):
+                self.assertTrue(any(e.endswith(edge) for e in errors), errors)
+            self.assertEqual(list(root.rglob("Cargo.lock")), [])
 
 
 def run_self_tests() -> int:

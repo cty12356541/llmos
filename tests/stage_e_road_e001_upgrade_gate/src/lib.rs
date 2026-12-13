@@ -18,7 +18,7 @@
 //!   `"latest"`/`"*"` pins and `0x1F` non-authoritative search hits), grants
 //!   `Z4`-consented attenuated `Capability` tokens, executes real multi-node
 //!   `TaskPlan` DAG steps, `McpBridgeAdapter` JSON-RPC 2.0 tool calls,
-//!   `MeteredChatGateway` 5-dimension `LlmTokenBudget` charges, content-addressed
+//!   host-side `MeteredChatGateway` 5-dimension `LlmTokenBudget` charges, content-addressed
 //!   `ArtifactStore` lineage writes, durable background `Task` registration, and
 //!   `UserData` container persistence, then cleanly drops all `N-1` handles.
 //! - **Step C ([`step_c_in_place_upgrade`])**: Simulates an in-place Host `N`
@@ -53,6 +53,8 @@
 //!   post-run SHA-256 digests (`0` bytes modified).
 
 #![forbid(unsafe_code)]
+
+mod metering;
 
 pub mod step_a_frozen_seal;
 pub mod step_b_n1_host;
