@@ -87,7 +87,7 @@ Tauri 2 桌面（[ADR-0025](docs/management/adrs/0025-stage-d-hybrid-desktop-com
 
 ## 当前状态
 
-2026-11-16 首波在 `main` 的 `4fc70be1` 上完成验证。阶段 A–D 已按各自评审边界退出。
+阶段 A–D 已按各自评审范围退出。[2026-12-13 主线证据复核](docs/management/stage-e-progress.md#2026-12-13-主线证据复核)发现，样板应用不满足阶段 E 门禁 1 的独立性要求。
 
 | 阶段 | 评审范围 | 状态 |
 |---|---|---|
@@ -95,12 +95,12 @@ Tauri 2 桌面（[ADR-0025](docs/management/adrs/0025-stage-d-hybrid-desktop-com
 | **B** | [单机通用应用平台](docs/management/stage-b-progress.md) | `EXITED`（2026-09-21） |
 | **C** | [分布式系统：单机多进程与限定的跨物理主机场景](docs/management/stage-c-progress.md) | `EXITED`（2026-10-29 `W76`） |
 | **D** | [自然语言桌面：非开发者多应用纵切面](docs/management/stage-d-progress.md) | `EXITED`（2026-10-29 `W76`） |
-| **E** | [兼容制度与生态规模化](docs/management/stage-e-progress.md) | `IN_PROGRESS / READY_FOR_MAINTAINER_SIGNOFF` |
+| **E** | [兼容制度与生态规模化](docs/management/stage-e-progress.md) | `IN_PROGRESS` |
 
-- **阶段 E：** `E0`–`E7` 共 8 个工程包均为 `DONE`，保障等级为 `H4` / `H7`；[ADR-0027](docs/management/adrs/0027-stage-e-sabi-long-term-compatibility-and-store-governance.md) 已 `VERIFIED`。[W81 终审](docs/evidence/stage-e/reviews/w81-stage-e-exit-gates.md)确认技术门禁 1–5 在评审基线内满足。正式退出与 SABI v1.0 长期冻结仍待维护者签字。
-- **W82 应用接入：** `IN_PROGRESS / PARTIALLY_MERGED`。IPC 和三服务库已验收，W82 完成 `2/5` 车道，`B82-SDK` 已开放。Worker 权威绑定与重启、SDK 客户端及 `qq-agent` 端到端验收仍待完成。[W82 进度](docs/management/stage-e-progress.md#2026-11-16-三服务库验证)
-- **证据边界：** [权威进度与证据快照](docs/management/stage-e-progress.md#2026-11-16-三服务库验证)登记 169 条声明、213 条证据、17 项风险，`H8` 声明与证据均为 0。[残余风险清单](docs/management/exit-unknown-risks.md)记录物理掉电、跨主机规模及原生安装器签名公证等边界。
-- **下一步：** 推进 Python/TypeScript SDK，验收 Worker 权威绑定与重启。C、D 验收后再开展系统集成。[NLOS 总任务计划书](docs/management/nlos-goal-delivery-plan.md)
+- [W81 终审](docs/evidence/stage-e/reviews/w81-stage-e-exit-gates.md)记录了 `E0`–`E7` 工程包的交付，并确认当时的基线通过门禁 1–5。阶段 E 正式退出和 SABI v1.0 长期冻结均未获维护者签字。
+- **首轮工作**将纠正跨计划物化席位超额，修复样板应用检查漏掉 [ADR-0027](docs/management/adrs/0027-stage-e-sabi-long-term-compatibility-and-store-governance.md) 禁用依赖的问题，同时核对 `W82-R5` 八服务候选分支与主线的差异。
+- [24 个月滚动交付计划草案](docs/management/nlos-goal-delivery-plan.md)提出，由外部开发者在源码树外仅用发行制品和公开 SDK 构建应用，再由非开发者通过桌面授权、暂停、恢复任务并重新打开结果。
+- 本次评审尚无 `H8` 生产现场证据。[残余风险清单](docs/management/exit-unknown-risks.md)记录了物理掉电测试、跨主机规模和安装器签名等限制。
 
 ---
 

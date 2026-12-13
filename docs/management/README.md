@@ -3,6 +3,8 @@
 > 最高目标：构建达到 Windows/macOS 级别的通用、现代、系统级 NLOS。
 >
 > 本文件管理“如何把目标持续变成可验证系统”，不改变 [v0.5 架构规范](../design/06-架构设计总纲-v0.5.md)。
+>
+> 从[总交付计划的 24 个月安排](./nlos-goal-delivery-plan.md#24-个月滚动安排)选择方向，从[首个双周](./nlos-goal-delivery-plan.md#首个双周)开始执行，按[滚动决策与交接](./nlos-goal-delivery-plan.md#滚动决策与交接)复盘。
 
 ## 1. 管理原则
 
@@ -185,14 +187,21 @@ P0 风险阻止 Stage 退出；P1 必须有 owner、缓解措施和明确复查�
 
 限制在制品：每位实现者最多一个主要 `IN_PROGRESS` Work Package；紧急故障除外。
 
-## 11.3 阶段 E 管理入口（兼容制度与生态规模化，IN_PROGRESS / READY_FOR_MAINTAINER_SIGNOFF）
+## 11.3 阶段 E 管理入口（兼容制度与生态规模化，IN_PROGRESS）
 
-2026-11-16 首波受测代码基线为 `4fc70be1`。阶段 A–D 按各自评审边界 `EXITED`，阶段 E 的 `E0`–`E7` 共 `8/8` 个工程包 `DONE`（`H4` / `H7`）。技术门禁 1–5 在 W81 评审基线内满足，阶段 E 正式退出及 `SABI v1.0` 长期冻结仍待维护者签字。[W81 终审](../evidence/stage-e/reviews/w81-stage-e-exit-gates.md)
+[2026-12-13 主线复核](./stage-e-progress.md#2026-12-13-主线证据复核)确认门禁 1 的样板应用独立性不满足，真实旧应用执行仍待验证。A–D 退出和 [W81 的工程验收](../evidence/stage-e/reviews/w81-stage-e-exit-gates.md)保留原范围。阶段 E 正式退出与长期 SABI 冻结均未签字。
+
+- [总交付计划](./nlos-goal-delivery-plan.md)沿用 v0.5。新增 24 个月时间窗为 `PROPOSED`。先处理跨计划席位超额和禁用依赖漏检，核验 W82-R5 候选签认与合并树。按[前 90 天的三次验收](./nlos-goal-delivery-plan.md#前-90-天的三次验收)检查安装、桌面任务和故障恢复。
+- [当前声明](./claims.yaml)、[证据索引](./evidence-index.yaml)和[风险](./risks.yaml)按各自台账读取。现场 H8 尚无证据，规划日期不提升能力等级。
+- 对照 [DEL-BASE 覆盖审计](./del-base-coverage-audit.md)和 [DEL-RES 资源画像](./del-res-resource-profile.md)定范围。宿主资源控制实施依赖 [ADR-0029](./adrs/0029-del-res-host-resource-controller-topology.md) 的独立裁定。
+
+<details>
+<summary>W82 既有验收和决策记录。签认状态按当前分支的 ADR 及适用证据核对</summary>
 
 - [阶段 E 权威进度单](./stage-e-progress.md)记录 `W82-R3` 并行推进、前置阻塞清册与 `W82-R2` 合流基线。[ADR-0027](./adrs/0027-stage-e-sabi-long-term-compatibility-and-store-governance.md) 已 `VERIFIED`，[ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 为 `PROPOSED / DESIGN`（待维护者签认 `1A/2A/3A/4` 以解锁 `W82-R4` 全 8 通道实时挂载），规范路线见 [v0.5 §28.5](../design/06-架构设计总纲-v0.5.md)（`[ROAD-E-001]`）。
 - W82 为 `IN_PROGRESS / PARTIALLY_MERGED`：`W82-A` 与 `W82-B` 三服务库已完成三平台验收，`W82-C`（[验收证据](../evidence/stage-e/w82-c-acceptance-20261121.md)）与 `W82-D`（[Python SDK](../evidence/stage-e/w82-d-py-sdk-20261121.md)、[TypeScript SDK](../evidence/stage-e/w82-d-ts-sdk-20261121.md)）已完成 macOS 本地验收（三平台 CI 待跑、Py/TS `SDK-3` 受限 `PARTIAL_PASS`）；`W82-R3` 在 `W82-INT` 预检基线（[W82-INT 预检与签认清册](../evidence/stage-e/w82-int-precheck-20261121.md)）上进一步完成 `GAP-2 Part A` 网关信封修复（[W82-R3-GW-FIX](../evidence/stage-e/w82-r3-gateway-envelope-fix-20261121.md)，`H4`）并起草 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md)，其余 `GAP-1 / GAP-2 Part B / GAP-3` 待签认与实现后推进全 8 通道挂载。
-- [机器台账口径](./stage-e-progress.md)：`169` 条声明、`220` 条证据（`stage-b 148`、`stage-e 29`）、`17` 项风险（`open_P0 = 0`）；`H8` 声明与证据均为 `0`。详见 [claims](./claims.yaml)、[证据索引](./evidence-index.yaml)和[风险](./risks.yaml)。
-- [NLOS 总任务计划书](./nlos-goal-delivery-plan.md)（`IN_PROGRESS`，适用 v0.5）、[DEL-BASE 规范到实际产品覆盖审计](./del-base-coverage-audit.md)（已完成表 3A 共享台账首轮校准）与 [DEL-RES 资源边界画像](./del-res-resource-profile.md)（`IN_PROGRESS / DESIGN`，附 [资源审计证据](../evidence/stage-b/b-res-profile-audit-20261121.md) `H3` 与 [U-12 并发 GC 修复证据](../evidence/stage-b/b-artifact-u12-concurrent-gc-20261121.md) `H4`）。
+
+</details>
 
 ## 11.4 阶段 D 管理入口（完整自然语言桌面，已 EXITED（2026-10-29 W76 维护者显式批复退出））
 

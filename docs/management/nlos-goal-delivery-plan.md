@@ -1,93 +1,93 @@
 # 通往通用现代 NLOS 的总交付任务计划书
 
-> 状态：`IN_PROGRESS`，2026-11-16。维护者已授权开始推进；首波为 `W82-A-VERIFY`、`W82-C-DIAG` 与 `W82-B-CONTRACT`。本文是管理层唯一总交付路线，执行获准不等于能力已实现，后续工作包仍须满足各自依赖与验收门。
-> 编制：`ALIGN-20261114-PLAN / Attempt 1`；读取基线 `a3a1c007560306e6081d7dceff423b4ae8a33cb5`，其功能基线为 `d2a32de9fb02878584eaa85011cf5eaa64085180`。Owner：项目维护者；执行由各工作包具名责任人承担。
-> 执行者：按 [项目并行与提交协议](./project-knowledge-progressive-disclosure.md#61-子-agent-编排与依赖感知并行) 使用子 Agent，结合 `superpowers:subagent-driven-development` 执行；未勾选项尚未通过完整验收，不是 DONE 回执。首波 Attempt 为 `20261116-1`，基线为 `6415600db5c165a828108709a3dc57602169abaf`；当前回执见[阶段 E 执行记录](./stage-e-progress.md#2026-11-16-首波执行)。
+> **长期目标是 Windows/macOS 级通用现代 NLOS。** 先让开发者只拿安装包、公开 SDK 和文档就能交付应用，让普通用户在断网、重启和宿主升级后继续同一件工作。
+>
+> [首个双周](#首个双周) · [90 天验收](#前-90-天的三次验收) · [交付依赖](#3-近端依赖图与并行屏障) · [验收与复盘](#滚动决策与交接)
 
-**目标**：沿既有 A–E 路线，把当前已验证基座交付为第三方可扩展、用户可长期使用、可持续升级的 Windows/macOS 级通用现代 NLOS。
+2026-12-13 · `PLAN-20261213 / Attempt 1` · 规划基线 `ac3012de2` · 维护者负责范围与发行决策。本文是唯一总交付路线。既有执行状态为 `IN_PROGRESS`，本次新增排序和时间窗为 `PROPOSED`，不改变已批准的工作或已有签字。
 
-**架构**：复用现有内核权威、分布式服务、桌面、兼容与商店基座；先关闭 W82 对外接入断层，再通过独立发行、真实应用/用户和长期运行暴露缺口，按证据补齐。宿主 OS、Wasm、数据库和成熟工具继续承担适合复用的机制。
+## 24 个月滚动安排
 
-**技术基线**：仓库固定的 Rust 工具链、SQLite authority、Protobuf SABI、Process + Wasmtime、Tauri、Python/TypeScript SDK；具体版本读取执行时锁文件，本文不建立第二套版本源。
+**先用一件能重复完成的工作检验系统。** 内部先做工业项目知识应用。用户导入脱敏巡检记录和图片，离线生成可编辑报告，联网后授权同步，关机再打开仍能追溯每次修订。外部开发者另行选题，以检验系统能否承载设计者未预见的应用。
 
-**Spec**：[v0.5 §1、§27–§30](../design/06-架构设计总纲-v0.5.md)、[阶段 E 权威进度与 W82](./stage-e-progress.md#e618-w82-后续生态接入)、[W82-B 已裁定设计](./w82-b-design-draft.md)、[SDK 等级定义](./language-sdk-support-plan.md#2-支持一种语言的等级)。
+`T0` 取首轮实际开工日。按一名维护者、小批量并行实现和独立复核估算。前 90 天排到任务，其后按评审窗口安排。每行以最后一列决定能否扩大范围，日期只触发复盘。
+
+| 复盘窗口 | 牵头人和主要交付 | 验收时要看到的结果 |
+|---|---|---|
+| 第 1–30 天 | 调度、兼容负责人修复两处反例，集成人核验 W82 候选 | 拆分计划不能多拿席位。应用和驱动都能拦住禁用依赖。合并树留下可复验的服务清单和未决项 |
+| 第 31–90 天 | 发行和桌面负责人交付首个内部可安装版本 | 在无源码树机器上实际生成报告，拒绝授权零业务写入。重开找回原任务，丢回复能核账或明确显示未知 |
+| 第 4–6 个月 | 独立开发者试作，兼容负责人复验升级 | 仅凭候选包完成自选业务。冻结旧应用，原地升级宿主后再执行，核对输出与用户数据。第二位维护者按手册回滚 |
+| 第 7–12 个月 | 平台、发行负责人交付可维护版本 | 三平台逐项验安装、签名、更新与恢复。受测语言有真实消费者和发布回执。非开发者完成跨应用任务，平台限制在授权前可见 |
+| 第 13–18 个月 | 试点负责人和独立团队分别验证运维与生态 | 真实多用户完成日常任务和故障演练。第三方用正式制品复现升级，登记需要内核介入的缺口。两项可按各自前提提前启动 |
+| 第 19–24 个月 | 独立评审人和维护者审查可持续性 | 第二位维护者独立完成恢复和发版演练。核对新增能力来源、旧应用升级后的可用性、现场损失与未覆盖范围，逐项决定支持、限用或延期 |
+| 24 个月后 | 数据、设备、分布式和生态负责人按季接续 | 用多设备离线冲突恢复、真实设备失联清理、跨组织授权撤回等新场景复验，按 §6 重审兼容与支持成本 |
+
+**首轮取舍。** 优先试用已有本地证据的 macOS arm64 和 Python SDK。第一周核实干净安装、公开调用与执行入口的缺口，第 30 天按实测结果确定组合。Rust 参考包的独立性单独验证。保留 Windows、Linux 回归。等有真实需求、维护人及测试资源，再安排新增 SDK 语言、公网商店和百万节点扩容。
+
+**依据**　[v0.5 §1、§27–§30](../design/06-架构设计总纲-v0.5.md) · [主线评审与复现](../evidence/stage-e/reviews/nlos-evaluation-20261213.md) · [阶段 E 进度](./stage-e-progress.md#2026-12-13-主线证据复核) · [W82-B 设计](./w82-b-design-draft.md) · [SDK 等级](./language-sdk-support-plan.md#2-支持一种语言的等级)
 
 ## 1. 事实起点、权威归属与范围
+
+**本轮先处理两处反例。** 全局物化窗口只给一个席位，拆成两个计划却拿到两个。两个样板应用直连内部库，原审计仍报告通过。按[阶段 E 复核](./stage-e-progress.md#2026-12-13-主线证据复核)，门禁 1 的应用独立性不满足，旧应用在新宿主执行原业务仍待证明。先补证，再提请复审。
+
+<details>
+<summary>既有工程与签认记录，按各自版本追溯。当前派发以本轮复核和 §5 为准</summary>
 
 - A–D 在各自验收边界内已 `EXITED`；E0–E7 为 8/8 工程完成，阶段 E 仍待维护者签字，不能代签 `EXITED` 或 SABI v1.0 长期冻结。
 - W82 的 A 会话与 B1–B4 库级服务已完成三平台验收；`W82-C` 与 `W82-D` 已完成 macOS 本地验收（[W82-C](../evidence/stage-e/w82-c-acceptance-20261121.md)、[Python SDK](../evidence/stage-e/w82-d-py-sdk-20261121.md)、[TypeScript SDK](../evidence/stage-e/w82-d-ts-sdk-20261121.md)，三平台 CI 待补跑）；`W82-INT` 维持 `IN_PROGRESS / PARTIAL`（已完成 `nlos-compat-shim` 三保留名映射、Daemon 吊销联动进程树回收、14 处勘误清零，并在 `W82-R3` 完成 `GAP-2 Part A` 网关信封对齐修复 [W82-R3-GW-FIX](../evidence/stage-e/w82-r3-gateway-envelope-fix-20261121.md) 与起草 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) `PROPOSED`，**待人类维护者批复 `1A/2A/3A/4` 以解锁 `W82-R4` `GAP-1/2B/3` 与全 8 通道 Daemon 实时挂载**；另 `DEL-BASE` 表 3A 首轮校准与 `DEL-RES` 12 维画像已入账，见 [W82-INT 预检与签认清册](../evidence/stage-e/w82-int-precheck-20261121.md)、[DEL-RES 资源边界画像](./del-res-resource-profile.md)）；`W82-R4-IND`（2026-11-22，`DEL-BASE` 后不阻塞于 `ADR-0028` 的 4 路独立工程加固波）已在单机 macOS 完成本地实测（[B-RUNTIME-U11](../evidence/stage-b/b-runtime-u11-o1-purge-and-wake-storm-20261122.md) `H4`、`nlos-runtime-tokio` `181 passed` & `100K` 唤醒风暴 `wake_settle=85.97ms`；[C-SCHED-002](../evidence/stage-c/c-sched-002-indexed-select-scale-20261122.md) `H4`、`nlos-plan` `select_bounded` `100K` 提速 `216x-750x`；[D-NOTIFY-ATTN-001](../evidence/stage-d/d-notify-attention-policy-20261122.md) `H4`、`nlos-notify` `42 passed`；[E-ECO-001](../evidence/stage-e/e-eco-001-road-a003-pure-code-no-model-20261122.md) `H4`、`nlos-slice-k` `ROAD-A-003` 无模型纯代码闭环 `129 passed`），台账同步至 `224` 份证据（`H8 = 0`、三平台 CI 与桌面/外部生态门仍保留）。
 - 历史基线 `a3a1c007` 的 push CI 常规 9 作业成功，2 个规模作业跳过，Pages 部署成功。`d2a32de9` 的原 Worker E2E 失败已诊断并在首波集成代码的 `include-ignored` 作业复验通过，原负面证据保留。[历史 push CI](https://github.com/cty12356541/llmos/actions/runs/43571919333) · [历史 Pages](https://github.com/cty12356541/llmos/actions/runs/43571919328) · [C 诊断 Evidence](../evidence/stage-e/w82-c-diag-20261116.md)
-- 当前 H8 为 0；H4/H7、同仓参考应用、三平台 CI 均不能替代生产用户、独立开发者或实际发行安装证据。动态数量和最新 CI 以[阶段 E 当前执行记录](./stage-e-progress.md)及原始台账为准。
-- 本文负责跨能力交付顺序、工作包和终局验收；阶段进度归 `stage-*-progress.md`，需求归 v0.5，决策归 ADR，事实归源提交/Evidence，风险归 `risks.yaml`，声明归 `claims.yaml`。本计划不得覆盖这些对象。
-- 后续 `DEL-*` 仅为管理工作包 ID，分别承接既有 B/C/D/E 能力；不新增正式阶段或 Requirement。全球联邦、完整硬件生态、消费级完善等按 §29.2 分包演进；裸机不是完成终局的前置条件。
+
+</details>
+
+- 阶段 E 仍为 `IN_PROGRESS`，H8 为零。W81 与 [W82 首波](./stage-e-progress.md#2026-11-16-首波执行)保留历史范围。[评审 §06](../evidence/stage-e/reviews/nlos-evaluation-20261213.md)记录了分支差异。本轮另行核对两端 ADR-0028，§4 和 DEL-BASE 中的原待签项先按[首个双周](#首个双周)核实既有决定。
+- 本文安排交付顺序、工作包与验收。`DEL-*` 承接 B/C/D/E，不增设阶段或需求。进度归各阶段进度单，规范归 v0.5，决策归 ADR，事实归提交与证据，风险和声明分别归 `risks.yaml` 和 `claims.yaml`。裸机运行不构成前置条件。
 
 ## 2. 全局约束、派发和准出规则
 
 1. 所有副作用共用 typed Intent/Action、Capability、Resource、Receipt；NL/GUI/CLI/API 无特权捷径。不能阻止旁路的部署按 `COOPERATIVE` 声明，不能宣称 strict。
 2. 现有 v1.0 九通道与黄金语料零破坏；W82 三新通道保持已裁定的 64 KiB 编码载荷界、contract epoch 1、增量兼容与独立身份语义。设计冲突先形成裁定，不靠修改测试绕过。
 3. 一个派发 = Task ID + 独立 Attempt + base HEAD + read-set + write-set + 验收与 Evidence 路径。以下 `R/W` 是允许范围，启动时收窄到实际文件清单；代码与对应测试归同一 owner。
-4. 实现、普通核查、测试和文档默认 `gpt-6.1-sol / ultra`；跨模块契约、疑难诊断和独立安全/终审使用 `gpt-6-astra / ultra`。速度跟随主 Agent；人类签字、发行账号和真实用户不会由 Agent 角色替代。
+4. 按[并行与提交协议](./project-knowledge-progressive-disclosure.md#61-子-agent-编排与依赖感知并行)及当前 AGENTS 选型。下文 Sol、Astra 表示职责偏好，派发前核对最新可用版本，显式设定模型和推理强度。高风险实现与复核分人承担，人类签认、账号和现场使用均由真实责任人负责。
 5. `READY` 必须同时满足：依赖验收完成、契约无未决冲突、写集独占、工具/宿主可用、owner 接单。本文编制时所有包初始均为 `PROPOSED`；当前派发与验收状态见阶段进度单，“首批可派发”只表示条件齐备后可进入 READY。
 6. 常规实现按“失败测试/复现 → 最小修改 → 目标验证 → 独立审查 → 集成复验”推进；只读复验不要求制造失败测试。每包独立提交，显式暂存写集；禁止顺带清理共享脏工作区。
 7. 每个包输出 `docs/evidence/<所属既有阶段>/` 下的具名记录，含 SHA、环境、命令、原始输出/摘要、负例、范围和限制；管理计划本身不入 Evidence 索引。证据编号由 INT 查重后分配。
 8. `VERIFIED` 需本包正向/失败/安全门及独立审查通过；`DONE` 另需最终树复验、入口/阶段进度/台账更新和提交回执。push、CI、发布、现场验证分别记录，不互相推断。
 
-**重点审查输入**：多主体伪造/吊销竞态（B4/INT）；崩溃后不确定副作用与重复调用（B2/B3）；过界帧/大载荷/资源耗尽（A/B4）；干净宿主与空环境差异（C/D/DEL-DIST）；长时数据增长、离线与用户恢复（DEL-DATA/DEL-FIELD）。
-
 ## 3. 近端依赖图与并行屏障
 
 ```mermaid
-flowchart LR
-  A[W82-A 现有实现复验] --> SDK[B82-SDK]
-  BC[W82-B 公共契约及 B1 复验] --> CTX[共享调用合同]
-  BC --> DEP[依赖预锁]
-  BC --> BLOB[Blob 契约裁定子门]
-  CTX --> PRE[服务库前置验收]
-  DEP --> PRE
-  PRE --> B2[B-2 LLM 网关]
-  PRE --> B3[B-3 工具服务]
-  PRE --> B4[B-4 Blob 原语]
-  BLOB --> B4[B-4 Blob 原语]
-  B2 --> BG[W82-B 汇总验收]
-  B3 --> BG
-  B4 --> BG
-  BG --> SDK
-  SDK --> D[W82-D SDK 主体]
-  C[W82-C 失败诊断及回收复验] --> INTG[B82-INT]
-  D --> INTG
-  INTG --> INT[W82-INT 挂载与外部 Dogfood]
-  INT --> DIST[DEL-DIST 独立发行]
-  INT --> SDREL[DEL-SDK 正式 SDK]
-  MAP[DEL-BASE 终局覆盖审计] --> DATA[DEL-DATA]
-  MAP --> RES[DEL-RES]
-  MAP --> DIST
-  MAP --> SDREL
-  MAP --> ECO
-  INT --> DATA
-  DATA --> UX[DEL-UX]
-  DIST --> UX
-  RES --> CAP[DEL-CAP]
-  DIST --> FIELD[DEL-FIELD 真实用户长期运行]
-  SDREL --> FIELD
-  SDREL --> ECO[DEL-ECO 独立生态]
+flowchart TD
+  DEP[应用与驱动拒绝测试] --> ISO[修复后树外构建]
+  KIT[内部宿主与公开 SDK 候选] --> ISO
+  KIT --> RUN[实装应用与离线数据]
+  RUN --> LOCAL[桌面本地控制]
+  WIN[跨计划窗口] --> LOCAL
+  R5[核验 R5 签认与对应挂载] --> FX[外部对账]
+  FX --> SYNC[授权同步]
+  LOCAL --> SYNC
+  R5 --> INT[W82-INT 正式验收]
+  KIT --> APP[独立试作与升级]
+  INT --> DIST[正式宿主]
+  SYNC --> DIST
+  INT --> SDK[正式 SDK]
+  APP --> SDK
+  WIN --> PERF[驱动实测]
+  PERF --> CAP[对应平台容量验收]
+  RES[ADR-0029 与宿主资源实测] --> CAP
+  CAP --> FIELD[现场试点]
+  DIST --> FIELD
+  SDK --> FIELD
+  ISO --> ECO[独立生态复验]
   DIST --> ECO
-  DATA --> FIELD
-  UX --> FIELD
-  CAP --> FIELD
-  EXT[DEL-EXT 外部资源与人类承诺] -. 受影响 profile 门 .-> DIST
-  EXT -. 真机与设备门 .-> RES
-  EXT -. 物理台架门 .-> CAP
-  EXT -. 公网治理门 .-> ECO
-  FIELD --> FINAL[DEL-ACCEPT 终局证据评审]
+  SDK --> ECO
+  FIELD --> FINAL[DEL-ACCEPT]
   ECO --> FINAL
 ```
 
-- **首批并行**：A 复验、C 失败诊断、B 契约/B1 复核；槽位允许时 DEL-BASE 与签名/硬件/维护者资源调查可独立开展。现有三条旧派发工作树仅作追溯，重新核对 revision 后创建新 Attempt。
-- **B 内下一波**：公共契约/B1 及 Blob schema 子门已通过。共享调用合同和依赖预锁独立验证，由 integrator 合流并通过前置验收后，B2/B3/B4 各自独占 driver/sandbox/capability 并行。安全首次打开属于 B4 的具名验收。B3 先验小参数路径，大参数引用联动留 INT，接口变化重过受影响屏障。[服务库前置](#w82-b-service-prerequisites服务库公共前置)
-- **Windows 规模验证**：`CI-WINDOWS-SCALE-BARRIER` 独立修正 Regime B 探针的准备屏障，并在隔离 Windows runner 复验。该取证与 C 的 Unix Worker 原定时门分别跟踪，可与契约及服务库工作并行。
-- **共享对象收口**：`schema/**`、`gen/**`、`crates/nlos-schema/**`、跨语言注册表/conformance 仅由 B integrator 按原 W82 归属集成。根、各 crate 和受影响独立工作区 Cargo 清单及锁由 integrator 串行处理。共享调用合同冻结后由各服务消费，B4 只写 capability 的 Blob 部分。daemon 会话槽位与撤销分派仅由 INT 在 A 验收后写。
-- **既有屏障不变**：`B82-SDK = A + B` 验收；D 前置件复验可先行，D 主体在屏障后执行。`B82-INT = C + D` 验收；INT 再完成 C 吊销联动、三服务和真实消费者。
-- 每个依赖子图独立过屏障。某车道失败仅阻塞依赖者；无关只读审计/外部资源准备继续。父 Agent 负责派发、审查、汇总，最终 canonical 由一个 integrator 更新。
+- W82 沿用 `B82-SDK = A + B` 和 `B82-INT = C + D`。R5 可先比较差异，正式验收仍须三平台、吊销联动和真实消费者。既有服务契约、库前置和 Windows 规模探针见 §4。
+- 各包先按 DEL-BASE 核对拟支持范围。安装准备、只读追踪和本地受控试验可独立推进。对外发行按 DEL-EXT 补齐签名、账号和授权，外部资源缺失只阻塞受影响的结论。
+- 共享协议、生成物、依赖清单与锁、守护进程入口、桌面可信确认入口和治理台账逐个指定唯一集成人。先固定版本与写集，独立车道并行。合流时检查差异、独立审查并复验，失败只阻塞依赖该结果的车道。
+- 图中只列主要依赖。桌面和独立应用先使用内部候选。正式交付须通过 §4、§5 对应门槛，发布后再用公开制品复跑。实际派发以任务台账为准。
 
 ## 4. W82 可派发工作包
 
@@ -186,7 +186,7 @@ flowchart LR
 
 ### W82-INT-DOGFOOD-E2E：系统挂载、撤销联动与真实消费者
 
-**Owner**：单一 integrator Sol，整条安全/故障链独立终审 Astra；外部仓负责人维护 qq-agent。**blocked-by**：B82-INT + 三项前置契约/库/策略签认；**blocks**：W82 DONE、后续交付候选基线。
+**单一集成人负责，另由独立审查人复核故障与权限边界。** 外部仓负责人维护 qq-agent。正式验收依赖 B82-INT 及三项前置契约、库和策略。以下清单沿用 W82-R3 基线，先核实 R5 已记录的签认和实测，只补未覆盖项，再决定 W82 是否完成。
 **R/W**：R=各车道回执；W=`crates/nlos-system-control/**`、`crates/nlos-compat-shim/src/sabi_adapter.rs`、Studio 徽标实际文件、根依赖/锁文件、W82 Evidence 与共享治理台账。qq-agent 是单独 Task/write-set，取得对应仓授权后执行，不隐式扩大本仓权限。
 - [x] 预检阶段（`W82-INT-WAVE2` `IN_PROGRESS / PARTIAL`）已完成 `nlos-compat-shim` 三保留名映射、Daemon 令牌吊销联动进程树回收（`SystemControlDaemon::reclaim_revoked_capability_workers`）、14 处「13→14 导入」勘误清零与 4 份新证据入账；同时固化阻塞全 8 通道挂载的三项源码前置缺口（`BlobReferenceService` sidecar/非空摘要、`Gateway::handle_wire` schema 与 `attenuate_budget` `ChildSessionBinding`、`CapabilityRights` 分服务策略签认，见 [W82-INT 预检与签认清册](../evidence/stage-e/w82-int-precheck-20261121.md)）。
 - [x] `W82-R3` 增量修复与架构定稿草案（`2026-11-21`）：已完成 `GAP-2 Part A` 网关 `Envelope` 编解码对齐修复（[W82-R3-GW-FIX](../evidence/stage-e/w82-r3-gateway-envelope-fix-20261121.md)，`H4`）并起草 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md)（`PROPOSED / DESIGN`，推荐方案 `1A/2A/3A/4`），待人类维护者显式签认后进入 `W82-R4` 实施 `GAP-1 / GAP-2 Part B / GAP-3`。
@@ -197,37 +197,96 @@ flowchart LR
 
 ## 5. 通往终局的后续交付包
 
-以下包都是 `PROPOSED`，不以编号暗示新阶段。每包先复验现有能力，确认缺口后才实施；不确定方案的调查产物必须是可裁定方案、受测原型和下一步精确写集，不能只留下 TODO。
+以下排期对应上方[滚动安排](#24-个月滚动安排)。勾选项沿用各包原有受测范围。新增子项是管理建议，开工时登记实际 Task、Attempt、负责人和基线，沿用父包的证据目录及审查要求。
+
+### 首个双周
+
+**用一份报告复现两处问题。** 把两个独立处理步骤拆到两个计划。全局窗口为 1 时，最多一个步骤先进入执行准备。再让两个样板应用接受独立构建审计，故意引入内部库时必须拒绝。先按[评审附件](../evidence/stage-e/reviews/nlos-evaluation-20261213-artifacts/window.rs)和原清单复现，保留失败版本。首轮只需最小输入，完整报告在第 60 天验收。
+
+第 1–2 天固定版本并取失败样本。第 3–10 天由调度与兼容负责人分别修复。集成人、SDK 与桌面负责人、维护者可从首日并行核对，先只读或用隔离环境。第 11–14 天换人重跑正反例，逐项决定合入、返修或保留候选。
+
+| 子项与负责人 | 独占范围或只读输入 | 首轮交件与放行条件 |
+|---|---|---|
+| `DEL-CAP-WINDOW` 调度 | [选择器](../../crates/nlos-plan/src/scheduler.rs)、[物化驱动](../../crates/nlos-system-control/src/materialization_driver.rs)与[驱动测试](../../crates/nlos-system-control/tests/daemon_materialization.rs) | 一计划两节点窗口 1、两计划各一节点窗口 1 与 2，首轮批准依次为 **1、1、2**。通过下面的恢复和公平性测试才接入有界选择器 |
+| `DEL-ECO-DEPS` 兼容 | [Python 审计](../../scripts/run_road_e001_upgrade_matrix.py)、[Rust 门禁](../../tests/stage_e_road_e001_upgrade_gate/tests/road_e001_zero_recompile_upgrade_gate.rs)及隔离测试，仅读取[参考包](../../examples/ecosystem-apps/) | 两套检查都能识别原版本的两个违规应用，应用与驱动各有拒绝用例。检查器先单独验收，修复参考包后一并合入主线。保留 16 份文件快照，8 个冻结包原样不动 |
+| `W82-R5-INT-E2E` 集成人 | 复用已有任务，先比较主线、候选、[ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md)与 CI 规则 | 逐项标注已复现、不支持、未验证和缺少的授权。交独立复核后再合流，只有最终树通过的项目才更新主线结论 |
+| `DEL-UX-TRACE` 桌面 | 只读[面板提交](../../desktop/src/main.ts)、可信确认、守护进程及现有测试 | 各追踪一次直接后台和需要确认的提交，指出实际任务首次缺失的位置。区分源码检查、模拟测试与真实桌面运行，给出最小改动清单 |
+| `DEL-EXT-PREP` 维护者 | 只读 DEL-EXT、[资源提案](./adrs/0029-del-res-host-resource-controller-topology.md)及发行清单 | 列出签名与注册表授权、平台设备、委托权限、外部开发者、试点和第二维护者的责任人、最早可用期与替代试验。缺项标明影响和复查日 |
+
+**席位如何算。** 在整个准入域先统计已有占用，含排在末尾的计划和在途请求。复用原请求不重复扣减。反转计划顺序、连续调度、取消与在途交错、重启、缩窗至零再恢复都要测。缩窗低于已有占用时停止新增，允许原请求收敛。记录持续就绪的小计划等了几轮，检验有无饥饿。
+
+**依赖如何查。** 按 [ADR-0027 §2.4](./adrs/0027-stage-e-sabi-long-term-compatibility-and-store-governance.md#L151)逐包检查解析后的依赖图，覆盖 `nlos-task`、`nlos-cell` 等私有路径。把测试宿主与交付包分开。在 SDK 缺接口时，保留失败样本并把最小公开接口交给 SDK 负责人。禁止靠改白名单或重封旧包通过。
+
+**分支如何合流。** 比对本地 main 与 `feat/w82-wave5-eight-channel-mount`，共同基线为 `ed4a12657`。主线 `ac3012de2` 上 ADR-0028 仍为草案，[候选 `390064145` 的 ADR](https://github.com/cty12356541/llmos/blob/39006414537c0080a7262f68aee1404928832e43/docs/management/adrs/0028-w82-int-service-authorization-and-wire-binding.md#L3) 已记载签认及八服务挂载，`llm_chat` 仍返回 `NOT_SUPPORTED`。任务面板和候选记录的版本不同。开工重取两端版本，核验签认原文和适用范围，已覆盖的决定沿用。独立检查吞吐阈值变化，在同一负载下同时报告新旧判据。合流保留 12 月反例与收窄的声明，重验协议、黄金语料、三平台、权限、重启和兼容。外部回复及授权的 `qq-agent` 实测单列。
+
+### 前 90 天的三次验收
+
+| 复盘 | 演示人和试验 | 交付物及未通过时的选择 |
+|---|---|---|
+| 第 30 天 | 独立复核人从干净基线重跑两个反例。集成人按 §4 比较候选和合并结果，确定首个宿主与 SDK 组合 | 交回归测试、依赖图、受测版本清单。窗口未过则停性能接入，依赖未过则停独立性声明。其余准备继续 |
+| 第 60 天 | 发行负责人交给另一人内部安装包、SDK 和说明书。在无源码树、无模型凭据且禁止访问模型的机器上离线导入、并发修订、强制终止和重开 | 程序实际生成一份可读报告，同版本竞争只接受一个提交。记录制品、报告摘要与恢复时间，卸载后数据可读。只能在开发机跑就优先修安装或公开接口 |
+| 第 90 天 | 非开发者用真实桌面编辑提案、授权后台同步、暂停和恢复。测试端点完成写入后丢弃首次回复，重启核对，第二人重开报告并回滚宿主 | 交脱敏任务轨迹、回执、端点记录、费用和回滚前后摘要。拒绝和过期零业务写入。结果未知时暂停该操作并展示查证入口。缺任一环，仅开放已通过的本地操作 |
+
+通过各自前置的工作可以并行。建议第 2–3 个双周优先做好树外安装和离线数据，第 4–5 个双周贯通桌面和故障恢复，第 6 个双周交给非开发者与接手人复验。剩余时间用于重跑失败用例。
+
+#### 并行分工与验收顺序
+
+岗位按任务划分，维护者在开工前登记实际接单人。人手不足时，一人可按依赖顺序接手多个工作包，保留独立复核。这里只列各负责人可改动的范围，共享文件归 §3 的集成人。
+
+| 子项与负责人 | 何时启动，改动范围 | 验收与下一步 |
+|---|---|---|
+| `DEL-SDK-API` SDK 负责人 | 从现有 SDK 建内部候选，与拒绝用例并行。只补确实缺少的公开封装和一致性测试。新增协议语义先评审，交协议集成人合入 | 树外最小客户端只用公开包完成调用。缺口逐语言登记，阻塞对应消费方 |
+| `DEL-ECO-ISOLATED` 参考包负责人 | 拒绝用例和所需 SDK 就绪后，只改参考应用、驱动和独立构建测试，依赖清单交集成人 | 两个应用和两个驱动仅靠允许的公开依赖在树外构建。保留原违规样本作回归，通过后才恢复相应独立性结论 |
+| `DEL-DATA-APP` 应用开发者 | SDK 和数据契约可用后，独占独立应用包、清单、脱敏样本与业务断言。不得链接内核私有库 | 输入两组不同的现场记录和图片，实际输出须分别命中各自的编号、修订与附件。离线可编辑、重开、检索与导出 |
+| `DEL-DIST-RUN` 宿主执行负责人 | 内部安装器和包入口确定后，负责宿主加载、受控启动与端到端测试。先查[现有模拟路径](../../crates/nlos-slice-k/src/payload.rs)，再确定最小实现写集 | 安装后由另一人提供未预置输入。核对签名包入口、实际进程或受控运行时、输入、报告和回执。禁用真实入口时应失败，防止模拟回执误过 |
+| `DEL-UX-LOCAL` 桌面与控制负责人 | 本地试验使用已安装应用、数据接口与实际控制器。分开实现桌面提交和守护进程控制，入口由集成人合并 | 本地任务在全局窗口回归通过后验收。对应服务挂载和对账通过后再验外部同步。两者分开记录 |
+
+**第 60 天验收由应用、宿主与发行三方共同交件。** 新输入须在制品冻结后提供。现场看不到应用实际执行、缺少正确报告或无法重开原数据时，保留为部分验证。
+
+#### 第 90 天须复验的四条路径
+
+- **发行和数据**　`DEL-DIST` 与 `DEL-SDK` 先提供同版本的内部宿主、可安装 SDK、包清单和诊断方法。`DEL-DATA` 负责授权导入、修订冲突、离线搜索与撤权后不可见。在继承环境与干净环境各跑一次无模型测试，记录代理变量是否影响结果，保留原失败记录。
+- **桌面与控制**　`DEL-UX` 根据追踪结果接通两条提交路径。发布者、签名和应用 ID 来自安装记录。非开发者通过自然语言和 GUI 操作任务，测试人员再用 CLI 与 API 查询、控制同一任务，用 TaskId 串起 Attempt、命令、Operation、Artifact 版本和 Receipt。分别测派发前取消、派发后停止或补偿、断连后按原命令查询。未接通的控制明确显示不可用。
+- **同步与对账**　W82 集成人可先用独立测试端点保存执行记录和模拟账单。对应挂载复验后，核对任务、预算预留、执行授权和外部证明的绑定。两个尝试竞争并丢失回复时，端点只写一次、只计一次费。按 [ADR-0017](./adrs/0017-resource-operation-cross-authority-prepare-finalize.md)由原服务负责恢复。缺证明时冻结结果，禁止盲重试。实际模型回复与真实服务商账单另取证。
+- **容量与资源**　`DEL-CAP` 在窗口通过后接入 `select_bounded`，保留全量诊断。按同一机器、数据和负载对比整轮 p95/p99、首次等待、邻近计划和取消延迟。若准入结果改变或超出预定预算，回退快路径并保留正确性修复。宿主控制器按下方 DEL-RES 单独推进。
+
+### 从内部试用到长期支持
+
+1. **第 4–6 个月，验证第三方应用跨版本运行。** 给独立开发者候选制品和公开文档，记录从安装到首次产出的时间、求助与接口缺口。保留构建日志与发布者签名。用新的测试批次冻结真实 N−1 程序，先产生业务结果，再只升级宿主到 N，用新输入重跑。核对进程启动、业务输出、安装身份与历史数据。旧包零重编译、重打包、重签。摘要相同或模拟提供方回执只能证明对应环节。
+2. **第 7–12 个月，逐项兑现发行范围。** 将实际跑通的组合写成 OS、架构、运行时、SDK 版本和功能矩阵。按 DEL-DIST 和 DEL-SDK 检验签名、渠道、更新、撤回与维护承诺。资源限制须有宿主实测或用户可见的降级。让非开发者用命令面板和手工操作分别完成跨应用任务，实测中文输入、键盘、读屏和断网恢复。
+3. **第 13–18 个月，分开验证用户和开发者。** DEL-FIELD 先取得参与及数据授权，约定值班、停用和数据恢复责任。DEL-ECO 让独立团队仅用正式制品再验自选应用。内部样板、外部集成消费者和独立团队分开统计。暂按下方建议的连续 30 天、两个独立团队准备，样本规模待维护者确认。
+4. **第 19–24 个月，决定哪些能力能长期维护。** 比较连续发行版本，逐项登记新增用户能力的提供方、所需内核改动、升级成功数和退出原因。第二位人类维护者只凭交接材料完成密钥轮换、恢复和发布演练。缺少独立接手或持续维护资源的组合注明限期支持，安排迁移或撤回。
+5. **跨过首个规划期，仍按系统完整性取舍。** 数据负责人先验两台设备离线编辑、重连冲突和撤权。设备负责人凭真实台架检验租约失联与隔离。分布式负责人测跨地域迁移、分区恢复与资源争用。出现跨组织需求时，由生态负责人提交联邦身份、清算和治理方案。每项以受测原型及 ADR 决定扩展范围，保留 [v0.5 §29.2](../design/06-架构设计总纲-v0.5.md#292-v05-延后实现但必须保留接口)的演进接口。
 
 ### DEL-BASE：规范到实际产品的覆盖审计（承接 B/C/D/E）
 
-**Owner/依赖**：架构 Astra + 事实核验 Sol；可立即准备，与 W82 独立；阻塞后续包范围定稿。R=v0.5 最高目标/路线、现有进度/claims/risks/相关 Evidence；W=本计划各包输入及按权威对象分配的差距修订。
+**架构与事实核验负责人**可独立于 W82 核对 v0.5、进度、声明、风险和证据，按各权威对象分配修订。各包定范围前复查差距。覆盖审计表 3B 的签认前提按 R5 对照结果判定，已有合规决定直接沿用。
 - [x] 已完成首轮只读覆盖审计产出 [DEL-BASE 规范到实际产品覆盖审计报告](./del-base-coverage-audit.md)，覆盖“需求→能力→现有 Evidence→缺口→本计划包→release profile”映射、逐条核对 U-1..U-14 与风险台账，并在本计划与 [README](./README.md) 挂接索引入口；**`W82-R3` 已完成表 3A 共享台账首轮校准**（注册 3 份新证据至 `220`、将 17 份零引用已入库证据回填至 `claims.yaml`、并同步校准 `ADR-0027` / `w82-b-design-draft` / `language-sdk-support-plan` / `risks` / `exit-unknown-risks`）；**`2026-11-22` `W82-R4-IND` 已同步 4 路独立工程加固实证至 `224` 份证据**（回填 `claims.yaml`、`risks.yaml`、`del-res-resource-profile.md`、`exit-unknown-risks.md`）。
 - [ ] 待结合 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md)（`PROPOSED`，待人类维护者批复 `1A/2A/3A/4` 以解锁全 8 通道 Daemon 实时挂载）签认、`W82-R4` 实施复验与后续交付包启动窗口，按权威对象继续闭环表 3B 与架构缺口修订。验收：§1.1 十类完整性目标与 §28 全部 ROAD 门有归属，未知项有 owner/调查命令/裁定条件；`lint_claims.py` 与 strict 覆盖率通过。不得用全局百分比或同名第二份规范替代缺口。
 
 ### DEL-DIST：独立发行、安装和升级（承接 B/D/E）
 
-**Owner/依赖**：发行 Sol，安装/供应链审查 Astra；依赖 W82-INT、DEL-BASE，签名子门依赖 DEL-EXT。R=现有 nlos-up、desktop、package/更新/回滚；W=实际发行脚本、CI、安装配置、用户文档及 Evidence，启动时收窄。
+**发行负责人和供应链复核人**先清点 nlos-up、desktop、包更新与回滚。先限本地试用，对应服务核验后才接入受控测试端点。正式发行依赖 W82-INT、DEL-BASE、候选桌面实测与 DEL-EXT 签名资质。写集含 DEL-DIST-RUN 确认的宿主执行缺口、发行脚本、CI、安装配置、用户文档及证据。
 - [ ] 先清点现有制品/构建/更新链，定义 Windows/macOS/Linux 支持 profile；交付可校验制品、SBOM、干净宿主安装/首次启动/凭据托管/升级/回滚/卸载入口，无源码树和开发工具隐式依赖。
 - [ ] 验收正向为三平台安装到用户完成应用任务；失败为断网、缺依赖、部分升级、低磁盘和恢复；安全为签名不符/降级/污染安装路径拒绝、卸载保护用户数据。复用 `npm --prefix desktop run build`、现有 Rust 门及升级矩阵，新增真实安装/升级 CI job。
 - [ ] Evidence 记录制品 hash、OS/架构、安装日志、回滚前后数据 digest；无签名可作为明确标记的内部试用制品，不作正式签名发行 Claim。
 
 ### DEL-SDK：可独立消费的官方开发者平台（承接 B/E）
 
-**Owner/依赖**：SDK/文档 Sol，契约审查 Astra；依赖 W82-D/INT、DEL-BASE，公开发布依赖账号/维护政策。R=SDK 等级与现有探针；W=SDK 发布元数据/CI、开发者文档和测试 kit。
+**SDK 负责人和契约复核人**依据现有探针和等级定义提供内部候选。正式支持依赖 W82-D/INT、DEL-BASE、真实消费记录、发布账号和维护政策。按[官方 SDK 晋级条件](./language-sdk-support-plan.md#gate-d是否晋级官方-sdk)逐个组合评审。写集含 DEL-SDK-API 的公开封装与测试、发布元数据、CI、开发文档和测试工具。
 - [ ] 交付固定 profile 的 Rust/TS/Python 包、发布/撤回/迁移策略、debug/trace/Receipt 教程及 conformance kit；Go/C# 先核既有黄金探针，只有真实消费需求与维护 owner 才补 IPC→SABI→SDK-4，其他语言按需求调查。
 - [ ] 验收为独立临时项目仅使用发布制品开发、调试、打包应用；覆盖三平台错误/cancel/uncertain/版本协商和破坏性升级拒绝；登记包版本/注册表回执/摘要及支持矩阵。不得把 checked-in 生成物或本地 wheel 当正式发布。
 
 ### DEL-DATA：持久用户数据、检索与多模态工作流（承接 B/C/D）
 
-**Owner/依赖**：数据 Sol、权限/同步审查 Astra；依赖 DEL-BASE，外部多媒体通路依赖 W82-B4/INT。R=Artifact/Context/Search/semantic/同步与已有数据 Evidence；W=确认缺口对应 crate、数据工具与测试，禁止未经审查引入第二数据权威。
+**数据负责人和权限复核人**先按 DEL-BASE 核对 Artifact、Context、检索、同步和现有实测。外部多媒体路径依赖 W82-B4/INT。写集限数据工具、定位到的缺口及其测试。DEL-DATA-APP 另由应用开发者独占，只通过公开接口访问数据。禁止引入未经裁定的第二数据权威。
 - [ ] 复验文档、图片、音频/视频引用从导入→应用处理→搜索→共享→导出/删除/恢复的连续路径；调查并裁定索引失效、配额/GC、备份恢复、跨设备冲突和多媒体 codec 边界，再给出最小缺口修复。
 - [ ] 验收覆盖离线/重连、重复同步、损坏 blob、并发 GC（U-12）、低磁盘、删除后索引撤回、权限变化后检索不可泄漏、出处/taint 保留；复用相关 artifact/search/semantic crate 测试并增加端到端数据 corpus。
 - [ ] Evidence 给出前后 digest、恢复点/恢复时间、索引重建耗时及隐私边界；大文件和长期数据增长必须实测，样板小数据通过不作全容量声明。
 
 ### DEL-UX：非开发者完整桌面使用闭环（承接 D）
 
-**Owner/依赖**：桌面 Sol、可访问性/可信 UI 审查 Astra，人类用户参与；依赖 DEL-BASE、DEL-DATA 接口，真实安装验收依赖 DEL-DIST。R=阶段 D 既有门；W=desktop 已定位缺口、用户文档、交互回归与 Evidence。
+**桌面负责人和可信界面复核人**依据阶段 D 既有门验证实际用户操作。追踪可立即开始。安装实测依赖 DEL-BASE、DEL-DATA 接口、内部候选及对应控制路径，正式发行后再重跑。桌面组只改界面、说明和回归，控制组独占对应执行器与测试，共享入口按 §3 合入。
 - [ ] 先复验窗口/通知/设置/搜索/Task Space/手工调度、NL 计划预览编辑、成本/权限、离线恢复、多模态、CJK 和无障碍；以用户任务发现缺口，不重做已验证工作站。
 - [ ] 验收为无需编排知识完成多应用前后台任务、随时查看/暂停/撤销并得到一致 Receipt；失败包括 provider 离线/误解意图/授权拒绝/任务恢复；安全包括注入内容不能伪造 Z4、辅助技术与输入法不能误确认高风险动作。
 - [ ] Evidence 录屏/任务记录须脱敏，区分自动化与真实用户；补足物理 macOS 手势、屏幕阅读器/键盘操作与安装后实际使用，现有 1,000 轮浸泡不替代持续用户研究。
@@ -235,15 +294,16 @@ flowchart LR
 ### DEL-RES：现代资源与可控执行的生产边界（承接 B/C）
 
 **Owner/依赖**：资源实现 Sol、跨宿主执法审查 Astra；依赖 DEL-BASE；硬件侧依赖 DEL-EXT。R=ResourceGroup/controller、ResourceAccount、Capacity/Device lease 与 RISK-B-03/10；W=定位后的 controller/driver 适配与测试。
+- [ ] 首月准备平台权限、可复现实验和决策材料。签认后争取在第 4–6 个月用一个具备授权的宿主验证限额与故障恢复。第 7–12 个月逐平台复验，交给 DEL-CAP 测整机压力与控制延迟。缺权限的组合只报告实测降级范围。
 - [x] 首轮产出 12 维 x 3 平台资源能力画像与基线审计（[DEL-RES 资源边界画像](./del-res-resource-profile.md) `IN_PROGRESS / DESIGN`、[B-RES-PROFILE-AUDIT](../evidence/stage-b/b-res-profile-audit-20261121.md) `H3`：`nlos-resource` `61` + `nlos-lease` `30` + `nlos-wasm-sandbox` `97` = `188` macOS 测试通过），实证零 OS `cgroup v2`/`JobObject`/`setrlimit` 宿主执行器实装并明确 `COOPERATIVE`/fail-closed 降档策略。
 - [x] `2026-11-22` `W82-R4-IND / DEL-RES-ATTN-CTRL`（[D-NOTIFY-ATTN-001](../evidence/stage-d/d-notify-attention-policy-20261122.md)，`H4`）在 `crates/nlos-notify/src/attention.rs` 落地第 12 维人类注意力 `AttentionPolicyController` 边车策略引擎与 `attention-policy.db` v1（`WAL+FULL` 不可变审计、双队列隔离、跨午夜静默时段、同类聚合、单应用/全局频控、付费绕过/伪造 `ConsentPrompt` 拒接，`nlos-notify` `42 passed`）；桌面 Tauri `Z4`/UI 与分发总线真实连线（`DEL-UX`）及真实人类试用（`DEL-FIELD`, `H8=0`）仍未完成，整机/UI 端维持受限分级。
-- [ ] 待按 `DEL-RES` `Lane-RES-1..4 & INT` 推进真实 OS `cgroup v2`/Windows `JobObject`（禁 breakaway `U-2`）/`setrlimit` 宿主执行器、`SystemStorageReservePool` 与 `B-CONTROL` `pause/resume/cancel` 深层接线；调查缺失 shim/部署策略并维持 fail-closed 降档。
+- [ ] [ADR-0029 §6–7](./adrs/0029-del-res-host-resource-controller-topology.md#6-维护者签认矩阵) 仍为 `PROPOSED`。签认后先完成 Lane-RES-1 契约，再并行推进 Linux cgroup v2、Windows Job 和 macOS 降级与存储救援池，最后由 Lane-RES-INT 接入执行及回执。Linux 需要委托权限，Windows FFI 另需独立 ADR。严格模式无法兑现时拒绝，协作模式显示限制。
 - [ ] 验收包含争抢、pressure/reclaim/OOM、父子配额、取消/迟到回调、Windows breakaway/跨权限与设备租约失联；证明资源守恒和兄弟故障隔离，不能以 token 预算代替系统资源。
 - [ ] Evidence 记录宿主权限与硬件、分维 meter/Receipt、旁路尝试和损失界；设备无法物理撤销时明确隔离/停用，不宣称物理副作用已擦除。
 
 ### DEL-CAP：容量、分布式可靠性与真实硬件（承接 C）
 
-**Owner/依赖**：性能/可靠性 Sol，分布式终审 Astra；依赖 DEL-BASE、DEL-RES 可测 profile；真机/WAN/断电依赖 DEL-EXT。R=U-1/U-4/U-5/U-11、ScaleProfile 与 H6；W=对应探针/故障注入/最小性能修复和 Evidence。
+**性能与可靠性负责人**先处理窗口正确性和驱动测量。完整容量结论依赖 DEL-BASE 与 DEL-RES 的可测范围。真机、WAN、断电依赖 DEL-EXT。读取 U-1/U-4/U-5/U-11、ScaleProfile 与 H6，写集限调度缺口、探针、故障注入、最小修复和证据。
 - [x] `2026-11-22` `W82-R4-IND` 在单机 macOS `--release` 完成两项规模瓶颈加固（[B-RUNTIME-U11](../evidence/stage-b/b-runtime-u11-o1-purge-and-wake-storm-20261122.md) `H4`：`nlos-runtime-tokio` 终态 wait 清理 `O(n²)->O(k)`、`deliver` `O(1)`、`100K` 同时唤醒风暴 + 全量清理 `wake_settle=85.971ms` / `4` host threads、`batch_cancel` `100K/10K=0.58x`；[C-SCHED-002](../evidence/stage-c/c-sched-002-indexed-select-scale-20261122.md) `H4`：`nlos-plan` `SCHEMA_VERSION=9` 下新增 `plan_nodes_state_order` 覆盖索引与 `select_bounded` 6 路游标零 Temp B-Tree 归并，`100K` 并发提速 `216.32x–749.87x` / 单线程 `517.85x–744.63x` 且与 `select()` 100% 等价）。
 - [ ] 先复验三平台 CI、Linux/macOS 8-Cell、`100K@50%` 完整细胞回收再入场、`nlos-system-control` `apply_plan_revision_ungated`/`UnlinkedReclaimResidency` 及 `2026-11-16` Regime B/C 根因；硬件允许后跑 1M，不将云 runner 或单机 macOS 推断为裸金属/WAN。
 - [ ] 复用 workflow 的 `cargo test --release --no-fail-fast -p nlos-plan --test tasknode_scale_probe -- --include-ignored --nocapture` 及 task/runtime 探针；针对 stale epoch、双主、fanout storm、provider stall、迁移重启和真实 durability barrier 增补场景。
@@ -258,10 +318,10 @@ flowchart LR
 
 ### DEL-ECO：独立第三方生态、兼容与治理（承接 E）
 
-**Owner/依赖**：生态工具/文档 Sol，供应链/兼容审查 Astra，独立开发者与维护者；依赖 DEL-SDK/DIST、DEL-BASE，公网商店依赖 DEL-EXT/安全准入。R=现有样板/商店/PKI/认证/迁移；W=真实缺口对应生态工具、治理流程和 Evidence。
+**生态负责人和独立开发者**先在候选上试作，由供应链与兼容复核人独立检查。正式验收依赖 DEL-SDK/DIST 和 DEL-BASE，公网商店另需 DEL-EXT 与安全准入。读取样板、商店、PKI、认证和迁移资料，依赖检查与参考包修复按首轮分工，后续写集限生态工具、治理流程和证据。
 - [x] `2026-11-22` `W82-R4-IND / DEL-ECO-PURE-CODE`（[E-ECO-001](../evidence/stage-e/e-eco-001-road-a003-pure-code-no-model-20261122.md)，`H4`）在单机 macOS 交付仓内无头 `ROAD-A-003` 零模型纯代码 E2E 闭环（`crates/nlos-slice-k/tests/road_a003_pure_code_e2e.rs`，`cargo tree` 零 LLM/HTTP 客户端、双跳 `.env_clear()` 子进程零密钥/代理变量，完成签名安装、Fast 写 Artifact Rev 1、`SIGKILL` 恢复写 Rev 2、门控卸载与双版本保留，`nlos-slice-k` `129 passed / 18 ignored`）；Linux/Windows 实机与外部独立第三方团队正式交付验收（`H8=0`）仍待后续推进。
 - [ ] 招募不掌握内核内部实现的开发者自行定义未预设应用，覆盖后台/交互/多组件/数据/驱动组合；记录遇到的协议缺口，优先公开 SABI 演进或核外扩展，不以为某应用定制内核通过验收。
-- [ ] 验收贯通发现→安装→权限→组合→持续运行→撤回/升级/回滚/卸载；冻结第三方 N-1 制品后升级宿主，验证零整体重写；公开商店补恶意包/签名根轮换/举报撤回/灾备/审计，持续执行依赖维护与 CVE 复查。
+- [ ] 分别验收发现、安装、权限、组合、持续运行、撤回、升级、回滚和卸载。按 [ADR-0027 §2.4](./adrs/0027-stage-e-sabi-long-term-compatibility-and-store-governance.md#L151) 在至少两个多组件应用和两个用户态驱动上复验真实旧包，含兼容转换、驱动失联对账及热插拔。公开商店另验恶意包拒绝、签名根轮换、举报撤回、灾备审计和依赖维护。
 - [ ] 显式覆盖无模型场景（外部独立团队 + 正式发行宿主）：在不配置模型 provider/凭据且封禁其访问的干净受测 profile 中，由独立第三方开发者安装确定性 pure-code 应用，运行本地代码/小 IPC Fast 路径、生成并持久化用户 Artifact，强制终止后恢复并核对数据 digest，最后卸载并核验后台/权限回收及用户数据保留。归档无 provider 调用的网络/审计记录与完整生命周期 Receipt；对应 [ROAD-A-003](../design/06-架构设计总纲-v0.5.md#281-阶段-a启动微内核)、[§27 Fast 路径](../design/06-架构设计总纲-v0.5.md#27-性能与工作负载类别)及 NLOS-GEN-001，这是场景覆盖而非用应用数量证明通用性。
 - [ ] **待维护者确认的生态建议，非规范**：至少两个互不受同一实现控制域支配的真实开发者团队完成独立复现；数量只是样本下限，最终看未预见能力是否无需改内核、能力增长来源及跨版本存活证据，不以任意应用数冒充通用性。
 
@@ -283,8 +343,25 @@ flowchart LR
 - [ ] 长期品质：容量与工作负载分类可测，真实多用户长期运行积累范围明确的 H8；隐私/安全/兼容/可用性/性能/恢复分域审查，反例、残余风险和 unsupported profile 对用户可见。
 - [ ] 生态持续性：第三方贡献成为新增能力的实际来源，N-1 升级不需整体重写，认证/吊销/事故与迁移制度运行；第二维护者具备独立接续能力。
 
-每轮先读取当前 HEAD、台账、失败 Evidence 和外部资源状态；依赖/写集改变立即重划波次。派发、过审、修复、完成时更新 AgentDash ledger 并展示面板，hook 有效性只依事件判定。
+### 滚动决策与交接
 
-新反例先持久化并降低受影响 Claim，再新增修复 Attempt；不删除失败记录。维护者裁定规划建议后，把正式参数写入对应权威对象，本文只同步链接。包准出时只更新本次受证支持的范围，不自动关闭 E-deferred 或所有风险。
+**每两周演示一件完整工作，集中处理至多两个主要风险。** 遵循[管理节奏](./README.md#11-节奏与看板)，每位实现者同一时间只接一个主要工作包。人手不足时先保证两处反例有独立复核，其他人只做不冲突的准备。上一个周期的失败项优先于新增功能。
 
-本计划的文档验收是：链接和路径可定位、依赖无环、共享写集有唯一 integrator、每个长期缺口有 owner/下一验收门、阶段/实现/发布事实不混淆。2026-11-14 编制轮未运行功能门；2026-11-16 起逐包执行，实际结果以阶段进度与 Evidence 为准。
+| 时点 | 谁做决定 | 必须留下的记录 |
+|---|---|---|
+| 周期开始 | 集成人与各包负责人 | 核对 HEAD、[阶段进度](./stage-e-progress.md)、[声明](./claims.yaml)、[风险](./risks.yaml)和失败证据。写清本轮用户任务、受测组合、主要风险、前置关系、责任人及独占文件 |
+| 周中与周期末 | 实现者演示，另一人复验 | 周中注入一次失败。期末用同一输入重跑正反例。逐包给出通过、返修或受阻，附命令、退出码、版本、原始证据、未测项及下一步 |
+| 每四个周期 | 维护者、用户代表和独立评审人 | 复查范围、实际耗时、支持成本与性能基线。用最近四轮验收记录重排下一个 90 天，更新本文与入口。连续两轮受阻就缩小试验、补齐资源或暂停该组合，登记重启条件 |
+| 每次发行或事故后 | 发行与试点负责人 | 按版本回查兼容和用户恢复结果。出现越权、不可恢复丢失或无法解释的重复副作用，立即暂停受影响范围，保全记录、隔离或回滚，复现修复并独立复验后再恢复 |
+
+**如何判断在进步。** 第一次实测先建基线，每轮事先固定样本、分母、负载、预算和容许偏差。按平台、版本和环境分组，新旧结果并列。缺少样本记为未测。阈值调整附理由和可比结果，不覆盖失败证据。
+
+- **用户**　用未求助且结果正确的任务数除以全部发起任务数，另列主动取消、失败、求助人数、有效用户日、完成时间 p95 和单次成功成本。录屏和诊断包只保留授权且脱敏的内容。
+- **系统**　列出新增超额准入数、拒绝后业务写入数、重复外部执行数、未知结果数和最长未决时间。前三项的受测目标均为零。记录备份恢复实耗时间、实际丢失的版本数和恢复后的摘要差异。
+- **生态**　按同一发布窗口报告未改内核就交付的独立应用数、升级后仍完成原业务的冻结包数及各自测试总数。新增用户能力按来源去重，列第三方贡献与总数，附无法归因项。结合具体案例复核 `ROAD-E-001`。
+
+**各项决策分别记录。** W82 按 §4 验收。阶段 E 按[六项退出门禁](./stage-e-progress.md#e55-阶段-e-退出门禁检查表)重审，先补齐门禁 1 的应用独立性与真实执行证据，再由维护者分别裁定退出与长期 SABI 承诺。发行时只声明已测功能，DEL-ACCEPT 另审系统完整性和长期支持。H8 逐项依据真实现场记录评定。试点时长和团队数不自动改变这些状态。
+
+**下轮从这里接手。** 在项目根目录运行 `agentdash oneline`、`agentdash render panel`、`agentdash render graph`。识别已在执行的任务，核实实际命令回执。图若回退到 Git，只作提交历史参考。按 §2 登记具体派发，单一集成人同步阶段记录、[证据索引](./evidence-index.yaml)和必要的声明及风险。规划条目自身不登记为实现证据。
+
+**修订记录**　2026-11-14 首稿，2026-11-16 起逐包执行。2026-12-13 依据主线评审加入 24 个月安排与首轮验收。改计划时检查链接、依赖无环、写集归属、责任人和阶段边界，保留已有验收记录。

@@ -87,7 +87,7 @@ The Tauri 2 desktop ([ADR-0025](docs/management/adrs/0025-stage-d-hybrid-desktop
 
 ## Current status
 
-The 2026-11-16 first wave was tested at `4fc70be1` on `main`. Stages A–D have exited within the scopes of their respective reviews.
+Stages A–D exited within their reviewed scopes. The [2026-12-13 review of `main`](docs/management/stage-e-progress.md#2026-12-13-主线证据复核) found that the reference apps fail the independence requirement in Stage E gate 1.
 
 | Stage | Reviewed scope | Status |
 |---|---|---|
@@ -95,12 +95,12 @@ The 2026-11-16 first wave was tested at `4fc70be1` on `main`. Stages A–D have 
 | **B** | [Single-machine application platform](docs/management/stage-b-progress.md) | `EXITED` (2026-09-21) |
 | **C** | [Distributed system: single-host and bounded cross-host scenarios](docs/management/stage-c-progress.md) | `EXITED` (2026-10-29 `W76`) |
 | **D** | [Natural language desktop: non-developer multi-app workflow](docs/management/stage-d-progress.md) | `EXITED` (2026-10-29 `W76`) |
-| **E** | [Compatibility and ecosystem](docs/management/stage-e-progress.md) | `IN_PROGRESS / READY_FOR_MAINTAINER_SIGNOFF` |
+| **E** | [Compatibility and ecosystem](docs/management/stage-e-progress.md) | `IN_PROGRESS` |
 
-- **Stage E:** All eight engineering packages (`E0`–`E7`) are `DONE` with `H4` / `H7` evidence; [ADR-0027](docs/management/adrs/0027-stage-e-sabi-long-term-compatibility-and-store-governance.md) is `VERIFIED`. [W81](docs/evidence/stage-e/reviews/w81-stage-e-exit-gates.md) accepted technical gates 1–5 within its baseline. Formal stage exit and the long-term SABI v1.0 freeze require maintainer sign-off.
-- **W82 application integration:** `IN_PROGRESS / PARTIALLY_MERGED`. IPC and the three service libraries passed acceptance, bringing W82 to `2/5` lanes complete. `B82-SDK` is open. Worker authority and restart, SDK clients, and `qq-agent` end-to-end acceptance remain open. [W82 progress](docs/management/stage-e-progress.md#2026-11-16-三服务库验证)
-- **Evidence:** The [current progress and evidence snapshot](docs/management/stage-e-progress.md#2026-11-16-三服务库验证) records 169 claims, 213 evidence entries, and 17 risks, with no `H8` claims or evidence. See the [residual risk register](docs/management/exit-unknown-risks.md) for limits including physical power-loss tests, cross-host scale, and native installer signing and notarization.
-- **Next:** Advance the Python and TypeScript SDKs and verify Worker authority binding and restart. System integration follows C and D acceptance. [NLOS delivery plan](docs/management/nlos-goal-delivery-plan.md)
+- The [W81 review](docs/evidence/stage-e/reviews/w81-stage-e-exit-gates.md) recorded `E0`–`E7` as complete and accepted gates 1–5 on that baseline. The maintainer has yet to sign off on Stage E exit or the long-term SABI v1.0 freeze.
+- **First priorities** are to enforce the global materialization limit across plans and catch reference app dependencies forbidden by [ADR-0027](docs/management/adrs/0027-stage-e-sabi-long-term-compatibility-and-store-governance.md). In parallel, reviewers will check the eight-service `W82-R5` candidate against `main`.
+- The [proposed rolling 24-month delivery plan](docs/management/nlos-goal-delivery-plan.md) asks an external developer to build an app outside the source tree using only release artifacts and the public SDK. A non-developer would then authorize, pause and resume a task from the desktop and reopen its result.
+- The review found no `H8` production evidence. The [residual risk register](docs/management/exit-unknown-risks.md) tracks remaining limits on physical power-loss testing, cross-host scale and installer signing.
 
 ---
 
