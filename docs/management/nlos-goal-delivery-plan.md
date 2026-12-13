@@ -204,9 +204,9 @@ flowchart TD
 
 **本轮已于 2026-12-13 开工。** `T0` 按上海日期计算。2026-12-27 复核两周交件，2027-01-12、02-11 和 03-13 分别复盘第 30、60 和 90 天。每次以真实结果决定下一批投入。
 
-- [x] `DEL-ECO-DEPS` 与 `DEL-ECO-ISOLATED` 已在 macOS 验证两套拒绝门、四个交付根的独立构建和原升级矩阵。见[交件及限制](../evidence/stage-e/e-eco-002-isolated-builds-20261213.md)。
+- [x] `DEL-ECO-DEPS` 与 `DEL-ECO-ISOLATED` 先在 macOS 验证两套拒绝门，四个交付根的独立构建和升级矩阵已通过三平台复验。见[交件及限制](../evidence/stage-e/e-eco-002-isolated-builds-20261213.md)。
 - [x] `DEL-CAP-WINDOW` [三轮复验](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)通过。实际批准与占用均为 1、1、2。[万节点整轮对照](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)通过后，常驻驱动已用有界选择，保留全量诊断。
-- [x] `DEL-SDK-API` 首个[树外客户端](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md)已在 macOS 用 Python 3.12、3.13 完成真实通道调用、同键重放与重连。Python 保持内部候选，待验证其他服务和发行安装。
+- [x] `DEL-SDK-API` 首个[树外客户端](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md)先在 macOS 用 Python 3.12、3.13 验证真实通道调用、同键重放与重连。三平台均已用 Python 3.13 分别构建和隔离安装后复验。Python 保持内部候选，待验证其他服务和统一发行包。
 - [x] `DEL-UX-TRACE` [复现了两处派发缺口](../evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md)。命令面板明确未提交，已验证工作站会话、草稿与目录隔离。创建新任务仍待接线。
 - [x] `DEL-CTRL-REPLAY` [原号查回执](../evidence/stage-d/d-ipc-002-command-ownership-20261213.md)通过。已验证同一服务进程内断开重连、身份隔离、同号变参拒绝和四入口独立对照。重启恢复另验。`DEL-CTRL-NL` 已用独立命令号在同一目标上依次暂停和恢复。
 - [x] `DEL-UX-RECONCILE` 的[工作站查证](../evidence/stage-d/d-ipc-002-command-ownership-20261213.md)通过 42 项模拟宿主场景和独立原生测试。未决操作只查原号。真实桌面整机与重启恢复另验。

@@ -485,7 +485,7 @@
     - docs/evidence/stage-e/w82-d-ts-sdk-20261121.md
   assurance: H2
   limitations:
-    - "[2026-12-13] E-SDK-001 在 macOS 上以本地 wheel 实测通道协商、代次拒绝、重放与重连。未覆盖发行渠道、全服务与进程重启。"
+    - "[2026-12-13] E-SDK-001 在 macOS、Linux、Windows 各自构建 wheel 并验证通道协商、代次拒绝、重放与重连。未覆盖统一发行包、全服务与进程重启。"
     - "官方语言集合评估未定案（Java/Kotlin、Swift、C/C++ 需求驱动复审）；Go/C# golden 探针已解封执行且复验零漂移（X-3 前半，W29-G/W34-A §7）"
     - "Rust/TypeScript/Python 三语言现有 PARTIAL PASS 证据保持有效（§5 行 1281）；TS/Python conformance 未钉 W28-D/W29-D/W32-G 新臂/新视图 golden（Deferred minor，W34-A §7 X-3 行）；长期 SDK packaging/维护面未决"
     - "[后续承接] 2026-11-21 W82-D 与 DEL-BASE §5 表 4 统一为 SDK-0..4 评估口径（见 language-sdk-support-plan.md）：Rust 为仓内 SDK-3（非 SDK-4），Python / TypeScript 已通过 w82-d-py-sdk-20261121.md / w82-d-ts-sdk-20261121.md 在 macOS 完成 12 通道窄腰客户端与认证一致（SDK-2 PASS + SDK-3 PARTIAL_PASS，缺 Daemon 全 8 通道挂载与三平台 CI/PyPI/npm 发布），Go / C# 维持 SDK-0 + SDK-1 PARTIAL（缺 v1.1 黄金向量），全仓零语言达到 SDK-4"
@@ -2510,7 +2510,7 @@
     - docs/evidence/stage-e/w82-d-ts-sdk-20261121.md
   assurance: H4
   limitations:
-    - "[2026-12-13] E-SDK-001 在 macOS 上以本地 wheel 实测通道协商、代次拒绝、重放与重连。未覆盖发行渠道、全服务与进程重启。"
+    - "[2026-12-13] E-SDK-001 在 macOS、Linux、Windows 各自构建 wheel 并验证通道协商、代次拒绝、重放与重连。未覆盖统一发行包、全服务与进程重启。"
     - "SATISFIED-WITH-BOUNDARIES：已交付 SABI v1.0 9/9 冻结通道黄金线级语料不可变门禁（v1.0 基线不变，W82-B1 已纯增量扩至 12 通道 v1.1，W82-D Py/TS SDK 已完成 macOS 本地 12 通道一致性校验）与商店上架 Gate 1 自动化一致性认证；驱动包扩展副作用清单 sidecar 与 nlos-package 四键基础清单的语法分界已在 E-MARKET-001 如实记录"
   source: "stage-e-progress.md §E.1.1 / §E.2.2 E1,E5（W77,W79）：PARTIAL_PASS"
 
@@ -3218,7 +3218,7 @@
     - "[2026-12-13] 带图报告是独立 CLI 的新输入实测。旧包未包含该程序，升级矩阵和应用结果不能合并推断实际安装执行、并发提交或授权恢复。"
     - "SATISFIED-WITH-BOUNDARIES：工作包 E6（W80 / M-E4）已交付双层不可信 Wasm 强沙箱（54/54 测试，闭合 U-9）、2 款参考多组件应用 + 2 款用户态驱动及 16/16 字节确定性封存 N-1 基准包、桌面实心商店 L1/L2/L3 透明面板与 Z4 联动（1933 断言）及 H7 供应链/吊销六类攻击对抗回归；Linux/macOS #[cfg(unix)] 沙箱分支由远端三平台 CI 常态守护"
     - "[后续承接 2026-11-22 W82-R4-IND] e-eco-001-road-a003-pure-code-no-model-20261122.md（H4）新增 ROAD-A-003 / NLOS-GEN-001 无模型纯代码应用端到端套件（road_a003_pure_code_e2e：零 LLM/HTTP 客户端依赖、双跳 .env_clear() 零密钥泄漏、SIGKILL 恢复写 Rev 2 与门控卸载 Artifact 保留，nlos-slice-k 129 passed / 18 ignored）；仍属仓内单机 macOS 构造性闭环，Linux/Windows 实机与外部独立第三方团队生态交付验收（DEL-ECO / DEL-DIST，H8=0）显式保留"
-    - "[复核 2026-12-13] 原两应用与推理驱动引用内部库。E-ECO-002（H4）已拆出测试宿主，交付根全目标依赖及本机树外构建通过。原 Wasm 与供应链对抗记录按原范围保留。"
+    - "[复核 2026-12-13] 原两应用与推理驱动引用内部库。E-ECO-002（H4）已拆出测试宿主，交付根的全目标依赖审计及三平台树外构建通过。原 Wasm 与供应链对抗记录按原范围保留。"
   source: "stage-e-progress.md §E.2.2 E6（W80）：PARTIAL_PASS"
 
 - requirement_id: E-UPGRADE-GATE-ROADE001

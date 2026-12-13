@@ -419,15 +419,25 @@ flowchart LR
 
 [项目深度评审及复现附件](../evidence/stage-e/reviews/nlos-evaluation-20261213.md) · `ed4a12657` · 新增证据 H3。阶段 E 仍为 `IN_PROGRESS`。W81 的工程交付与当时的评审记录保留。本次收窄门禁 1 的证据范围，不代签阶段退出或长期冻结。
 
+**返修后的工程基线**　`dde27903e7801663555838b02df711aadbc0d70e` 的[主线检查](https://github.com/cty12356541/llmos/actions/runs/49068943062)通过 9 个常规作业。两项规模作业按推送条件跳过。[Pages 部署](https://github.com/cty12356541/llmos/actions/runs/49068943042) `8507351843` 成功，根地址和 19 个站点文件均返回 HTTP 200，逐字节匹配该提交。站点内容沿用评审基线。
+
+| 原生作业 | 工作区通过 / 忽略 | 服务验证记录 | 制品编号 |
+|---|---:|---:|---:|
+| [macOS](https://github.com/cty12356541/llmos/actions/runs/49068943062/job/150937751920) | 2,723 / 55 | 15 / 15 | `16657183865` |
+| [Linux](https://github.com/cty12356541/llmos/actions/runs/49068943062/job/150937751931) | 2,723 / 55 | 23 / 23 | `16658122271` |
+| [Windows](https://github.com/cty12356541/llmos/actions/runs/49068943062/job/150937752010) | 2,644 / 56 | 18 / 18 | `16658044039` |
+
+各平台工作区均为 `cargo test --workspace` 的 457 组顶层结果。子进程另行筛选执行的测试不累加。三份[原生服务验证](../../scripts/verify_w82_service_evidence.py)制品的归档摘要、执行平台、提交与作业身份、检查记录和对应日志均已核对。服务记录包含平台特有检查，只覆盖受测服务库。八通道候选和外部使用仍须单独验收。
+
 | 复核对象 | 本次结论 | 复验工作 |
 |---|---|---|
-| E6 / E7 · ROAD-E-001 | [四包树外构建](../evidence/stage-e/e-eco-002-isolated-builds-20261213.md)通过。两套门禁识别原 18 条违规。修复按文件加载后，本地协议 25 项及升级门 11 项通过，16 份封存无漂移 | DEL-ECO / DEL-DIST 在无源码树机器上实际运行升级前冻结的同一程序 |
+| E6 / E7 · ROAD-E-001 | [四包树外构建](../evidence/stage-e/e-eco-002-isolated-builds-20261213.md)通过。两套门禁识别原 18 条违规。修复按文件加载后，三平台各通过 25 项协议测试、41 项树外测试和 11 项升级测试，16 份封存无漂移 | DEL-ECO / DEL-DIST 在无源码树机器上实际运行升级前冻结的同一程序 |
 | DEL-DATA-APP | [带图报告](../evidence/stage-e/e-data-001-offline-report-20261213.md)已在独立进程重开、编辑、查询和导出。树外 41 项和升级门 11 项通过 | 用新签名批次在独立宿主复验同一程序、并发提交与卸载后保留 |
 | ROAD-B-004 | [同库窗口复验](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)批准与实占均为 1、1、2。轮转、恢复与有界选择整轮对照均通过 | 检验其他负载与非调度器入口 |
 | ROAD-A-003 | [无模型测试 §6](../evidence/stage-e/e-eco-001-road-a003-pure-code-no-model-20261122.md)改用 14 项固定环境标记，消除继承代理造成的假失败。继承、代理、空环境三轮各过 2 项 | 保留强杀恢复和孙进程零泄漏拒绝测试 |
 | DEL-EXT | [首轮清单](./nlos-goal-delivery-plan.md#首轮资源与交接清单)选定 macOS arm64 和 Python 3.13 为内部试验组合 | 2026-12-27 核实独立设备、签名与注册表权限、试点与第二维护者。保留人类验收 |
 | DEL-DIST | [macOS 桌面壳](../evidence/stage-e/e-dist-001-macos-shell-20261213.md)完成 arm64 本地构建，元数据与二进制最低声明均为 11.0，包内脚本一致 | 补齐运行时与身份、实机安装和回滚、签名与公证。最低版本运行与 Intel 另验 |
-| DEL-SDK | [Python wheel](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md)固定 7 项构建与消费依赖，逐字节核对 26 个源文件并输出内容摘要。3.12 和 3.13 完成本机通道写入、重放与重连 | 独立机器、发行包和其他服务分项验收，SDK-3 保持部分通过 |
+| DEL-SDK | [Python wheel](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md#05-三平台隔离安装与归档复现)在三平台分别构建和隔离安装后，通过通道写入、重放与重连。26 个源文件一致，Windows 元数据差异已复现 | 独立机器、发行包和其他服务分项验收，SDK-3 保持部分通过 |
 | ROAD-D-001 | [两条路径的入口复验](../evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md)确认未创建新任务。界面限定预览，按会话保护目录和草稿 | 接通安装、授权、任务准入和执行回执，再由非开发者验证 |
 | D-IPC-ENUM | [控制命令](../evidence/stage-d/d-ipc-002-command-ownership-20261213.md)在同一进程内支持原用户断线后查询和同号核对 | 模拟宿主下桌面查证 42 项通过。核验真实桌面、重启恢复及淘汰标识限额 |
 | W82-INT | [八通道候选](../evidence/stage-e/reviews/w82-r5-20261213.md)在规划基线的合成树上通过本机回环。与后续主线预演有冲突。七组吞吐数据中三组改变判定 | 保留原门槛，补子进程撤销、工具取消与唤醒和真实消费者，再验实际合流树 |

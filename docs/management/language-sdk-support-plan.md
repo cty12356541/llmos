@@ -4,7 +4,7 @@
 >
 > 状态：`IN_PROGRESS / PARTIAL_PASS`（2026-11-21 依 `W82-R2` 实测与 [del-base-coverage-audit.md §5 表 4](./del-base-coverage-audit.md#5-表-4多语言-sdk-探针-vs-正式支持等级矩阵) 校准；注：2026-08-04 曾为 `BLOCKED / GATE B DEFERRED`，随后 Gate B Go/C# 黄金探针已于 `W29-G`/`W77`/`W82-B1` 解封并入三平台 CI；当前五语言均**未达到 `SDK-4 OFFICIAL SDK`**）
 >
-> 日期：2026-11-21（初立于 2026-08-04）
+> 2026-12-13 更新 Python 通道的三平台验证范围。初立于 2026-08-04。
 >
 > 适用基线：架构总纲 v0.5、ADR-0003/0014/0024/0027、`B-SCHEMA`、`SABI v1.1`（12 通道）
 
@@ -56,7 +56,7 @@ Rust 继续作为阶段 B 核心实现语言。增加 Go、C# 或其他 SDK 不�
 
 ## 4. 当前候选分层
 
-> 2026-12-13 · [Python wheel 与本机通道](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md)在独立环境中实测目录协商、旧代拒绝、幂等重放与断开重连。消费端只安装本地构建的 wheel。Python 维持 SDK-3 部分通过，仍须验证其余服务、真实分发与外部使用。
+> 2026-12-13 · [Python 3.13 本地通道](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md#05-三平台隔离安装与归档复现)在 macOS、Linux、Windows 各自的隔离环境中实测目录协商、旧代拒绝、幂等重放与断开重连。每个平台使用各自构建的 wheel。Python 维持 SDK-3 部分通过，仍须验证其余服务、真实分发与外部使用。
 
 > 2026-11-21 校准口径（[del-base-coverage-audit.md §5 表 4](./del-base-coverage-audit.md#5-表-4多语言-sdk-探针-vs-正式支持等级矩阵)）：严格禁止宣称任何语言达到 `SDK-4 OFFICIAL SDK`。
 
@@ -64,7 +64,7 @@ Rust 继续作为阶段 B 核心实现语言。增加 Go、C# 或其他 SDK 不�
 |---|---|---|---|---|---|
 | P0 | Rust | **仓内 `SDK-3 SABI-CAPABLE`（非 `SDK-4`）** | 核心实现 + 仓内首个完整 SABI 消费面 | 内核、系统服务、CLI、可信 adapter、全 12 通道编解码与多路 IPC | 不能让内部 Rust type/layout 泄漏成公共 ABI；缺仓外独立 SDK 门面 crate、semver 策略与独立消费验收（归 `DEL-SDK`） |
 | P0 | TypeScript | **`SDK-2 PASS` + `SDK-3 PARTIAL_PASS`（仅限 Node.js `>=20`，非 WebView，非 `SDK-4`）** | 阶段 B/E 官方 SDK 候选（[W82-D-TS-SDK](../evidence/stage-e/w82-d-ts-sdk-20261121.md) macOS 本地已验收） | Tauri/Node 控制工具、桌面 UI 配套生态；已补齐 `SABI_V1_CHANNELS` 12 通道、`node:crypto` Ed25519 持久认证会话、`Wait`/`Operation`/`LlmGateway`/`ToolSandbox`/`BlobReference` 客户端与 `12/12` 跨进程一致性 | live daemon 尚未全 8 通道实时挂载（阻塞于 `GAP-1/2/3` 与 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 签认）；Windows Named Pipe 仅代码对齐未在 Windows 实测；`sdk/typescript/` 无独立 `package.json`、未发布 npm、缺文档与三平台 CI 复跑（归 `W82-R4` / `DEL-SDK`） |
-| P0 | Python | **`SDK-2 PASS` + `SDK-3 PARTIAL_PASS`（非 `SDK-4`）** | 阶段 B/E 官方 SDK 候选（[W82-D-PY-SDK](../evidence/stage-e/w82-d-py-sdk-20261121.md) macOS 本地已验收） | AI、模型策略、数据与自动化生态；已补齐 `SABI_V1_CHANNELS` 12 通道、`Ed25519Signer` 持久认证会话、`Wait`/`Operation`/`LlmGateway`/`ToolSandbox`/`BlobReference` 客户端、跨平台 `verify_wheel.py`（源码树外剥离 `PYTHONPATH` 校验 12 个 `*_pb2.py` 零漂移）与 `6/6` 守护进程一致性 | live daemon 尚未全 8 通道实时挂载（阻塞于 `GAP-1/2/3` 与 [ADR-0028](./adrs/0028-w82-int-service-authorization-and-wire-binding.md) 签认）；三平台 CI 待复跑；`verify_wheel.py` 仅校验本地 wheel，绝不等于已发布 PyPI，缺独立开发者消费文档（归 `W82-R4` / `DEL-SDK`） |
+| P0 | Python | **`SDK-2 PASS` + `SDK-3 PARTIAL_PASS`（非 `SDK-4`）** | 阶段 B/E 官方 SDK 候选（[W82-D-PY-SDK](../evidence/stage-e/w82-d-py-sdk-20261121.md) macOS 本地已验收） | AI、模型策略、数据与自动化生态；已补齐 `SABI_V1_CHANNELS` 12 通道、`Ed25519Signer` 持久认证会话、`Wait`/`Operation`/`LlmGateway`/`ToolSandbox`/`BlobReference` 客户端、跨平台 `verify_wheel.py`（源码树外剥离 `PYTHONPATH` 校验 12 个 `*_pb2.py` 零漂移）与 `6/6` 守护进程一致性 | [八通道候选](../evidence/stage-e/reviews/w82-r5-20261213.md)尚未合入。`verify_wheel_daemon.py` 已在三平台验证本地通道。`verify_wheel.py` 的 27 项导入检查仍按本地证据记录。PyPI 发布与独立开发者验收待完成（`DEL-SDK`） |
 | P1 | C#/.NET | **`SDK-0 + SDK-1 PARTIAL`（纯黄金探针，非可用 SDK）** | 线协议兼容性独立探针（`.NET 8.0` 零依赖，已入三平台 CI） | Windows 桌面、企业、`.NET` 黄金验证；已同步 `SabiRegistry.SabiV1Channels` 12 通道身份校验与 `v1.0` 9 通道黄金向量（`30/30`） | 无 `.proto` 代码生成链（手写 codec）；缺 `v1.1` 三通道黄金向量；完全缺失 `SDK-2`（Named Pipe / Unix socket）、`SDK-3` 与 `SDK-4`（NuGet 发布）（`DEL-SDK` 有真实消费方与 owner 时再立项） |
 | P1 | Go | **`SDK-0 + SDK-1 PARTIAL`（纯黄金探针，非可用 SDK）** | 线协议兼容性独立探针（Go `1.27.0` 零依赖，已入三平台 CI） | 线协议独立跨编译器探针；已同步 `SabiV1Channels` 12 通道身份校验、`TestCompatVer002SchemaIdentityValidation` 与 `v1.0` 9 通道黄金向量（`go test ./... -count=1`） | 无 `.proto` 代码生成链（手写 struct/codec）；缺 `v1.1` 三通道黄金向量；完全缺失 `SDK-2`（UnixConn / Named Pipe）、`SDK-3` 与 `SDK-4`（`DEL-SDK` 有真实消费方与 owner 时再立项） |
 | P2 | Java/Kotlin | `UNASSESSED` | 需求驱动评估 | 企业服务、JVM 工具、Android/Kotlin 生态 | Windows named pipe 缺少同等直接标准路径；JVM/runtime 体量 |
@@ -127,7 +127,7 @@ Buf 支持固定 remote plugin 并从同一配置生成 Go 等语言；引入时
 | SABI common metadata/error/safe-retry validation | `PARTIAL PASS`，三平台 run 30737782776 成功 | `B-SCHEMA`、B-SCHEMA-009 |
 | Durable idempotency authority + reconnect IPC | `PARTIAL PASS`，SQLite v3 与 TS/Python 真实断线重连均通过三平台 run 30740180511 | `B-SCHEMA`、`B-STORE`、B-SCHEMA-010/011 |
 | Deadline/cancel/uncertain + OperationControl/timer worker | `PARTIAL PASS`，B-SCHEMA-012/013 均已通过三平台，最新 run 30743421174 | `B-SCHEMA`、`B-STORE`、`B-PROCESS` |
-| Python/TS SABI 最小完备窄腰（`L-008` ~ `L-015`：单连接多轮复用、`WaitClient`/`OperationClient`/`--auth-socket`、`nlos-sdk` 独立 wheel 打包 `gen/python`、受控 LLM 五维预算网关、`ToolSandboxClient` 与 `BlobReferenceClient` 大载荷引用客户端） | `SDK-2 PASS + SDK-3 PARTIAL_PASS`（macOS 本地已验收：[W82-D-PY-SDK](../evidence/stage-e/w82-d-py-sdk-20261121.md)、[W82-D-TS-SDK](../evidence/stage-e/w82-d-ts-sdk-20261121.md)，覆盖 12 通道表、Ed25519 持久认证会话、5 类新客户端与源码树外 `verify_wheel.py` 12 个 `*_pb2.py` 零漂移；因 live daemon 尚未全 8 通道实时挂载且三平台 CI / PyPI / npm 发布未完成，维持 `SDK-3 PARTIAL_PASS`，非 `SDK-4`） | [stage-e-progress.md](./stage-e-progress.md) `§E.6.1.8` / `W82-D-SDK` |
+| Python/TS SABI 最小完备窄腰（`L-008` ~ `L-015`：单连接多轮复用、`WaitClient`/`OperationClient`/`--auth-socket`、`nlos-sdk` 独立 wheel 打包 `gen/python`、受控 LLM 五维预算网关、`ToolSandboxClient` 与 `BlobReferenceClient` 大载荷引用客户端） | `SDK-2 PASS + SDK-3 PARTIAL_PASS`（macOS 本地已验收：[W82-D-PY-SDK](../evidence/stage-e/w82-d-py-sdk-20261121.md)、[W82-D-TS-SDK](../evidence/stage-e/w82-d-ts-sdk-20261121.md)，覆盖 12 通道表、Ed25519 持久认证会话、5 类新客户端与源码树外 `verify_wheel.py` 12 个 `*_pb2.py` 零漂移；Python 新增的三平台验收只覆盖隔离安装和本地通道。全服务挂载、完整矩阵及 PyPI / npm 发布待验） | [stage-e-progress.md](./stage-e-progress.md) `§E.6.1.8` / `W82-D-SDK` |
 | Go generation/golden probe | `PARTIAL_PASS`（`SDK-0 + SDK-1 PARTIAL`：已覆盖 12 通道身份校验与 `v1.0` 9 通道 11 向量黄金校验，三平台 CI `go test ./... -count=1` 常跑；缺 `.proto` 代码生成链、`v1.1` 向量及 `SDK-2/3/4`） | `B-SDK-LANG-EVAL` / `E-SABI-002` |
 | C# generation/golden probe | `PARTIAL_PASS`（`SDK-0 + SDK-1 PARTIAL`：已覆盖 12 通道身份校验与 `v1.0` 9 通道 11 向量黄金校验，三平台 CI `30/30` 常跑；缺 `.proto` 代码生成链、`v1.1` 向量及 `SDK-2/3/4`） | `B-SDK-LANG-EVAL` / `E-SABI-002` |
 | Go/C# transport 对比 Evidence | `DEFERRED`（仅在出现真实外部消费方与维护 owner 触发 Gate C/D 时再立项） | `DEL-SDK` |
@@ -148,11 +148,12 @@ Buf 支持固定 remote plugin 并从同一配置生成 Go 等语言；引入时
 
 ```text
 仓内 SDK-3 SABI-CAPABLE（非 SDK-4）：Rust
-本地 SDK-2 PASS + SDK-3 PARTIAL_PASS（仅 Node.js / asyncio macOS 实测，非 SDK-4）：TypeScript + Python
+TypeScript 与 Python 为 SDK-2 PASS、SDK-3 PARTIAL_PASS。macOS 有两者的本地实测。
+Python 另有三平台的隔离安装与本地通道结果。
 SDK-0 + SDK-1 PARTIAL 纯黄金探针（已入三平台 CI，缺 v1.1 向量与 SDK-2/3/4）：Go + C#
 需求驱动候选（UNASSESSED）：Java/Kotlin + Swift
 低层桥接候选（UNASSESSED）：C/C++
 观察池（UNASSESSED）：Dart/Ruby/PHP 等
 ```
 
-**严正边界**：当前五语言均**未达到 `SDK-4 OFFICIAL SDK`**；Go/C# 纯黄金探针不等于可用或官方支持 SDK；Python/TypeScript 在 live daemon 全 8 通道实时挂载、三平台 CI 复跑、独立包元数据（TS `package.json`）及 PyPI/npm 正式发布与独立仓外消费验收完成前，一律维持 `SDK-3 PARTIAL_PASS`。
+**五种语言均未达到 `SDK-4 OFFICIAL SDK`。** Go 和 C# 只完成了受测的黄金语料探针。Python 与 TypeScript 仍须验证八通道挂载与完整平台矩阵。TypeScript 还缺独立包元数据。PyPI、npm 发行和独立仓外消费另行验收。
