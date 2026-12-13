@@ -25,6 +25,7 @@
 
 .nlos-omnibar-dialog {
   width: min(var(--nlos-palette-max-w), calc(100vw - 32px));
+  max-height: calc(90vh - var(--nlos-taskbar-h) - var(--nlos-sp-2));
   background-color: var(--nlos-bg-elevated);
   color: var(--nlos-text-primary);
   border: 1px solid var(--nlos-border-focused);
@@ -34,8 +35,18 @@
   font-size: var(--nlos-fs-ui-base);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: auto;
   transition: border-color var(--nlos-dur-fast) var(--nlos-ease-snappy);
+}
+
+.nlos-omnibar-dialog > * {
+  flex-shrink: 0;
+}
+
+.nlos-omnibar-submit-status {
+  padding: var(--nlos-sp-2) var(--nlos-sp-3);
+  line-height: 1.5;
+  border-bottom: 1px solid var(--nlos-border-hairline);
 }
 
 .nlos-omnibar-input-row {
@@ -355,6 +366,7 @@
 
 .nlos-omnibar-ambiguity-panel {
   display: flex;
+  overflow-x: auto;
   flex-direction: column;
   gap: var(--nlos-sp-2);
   padding: var(--nlos-sp-2);
@@ -390,6 +402,28 @@
   color: var(--nlos-text-secondary);
   font-weight: 500;
   font-size: var(--nlos-fs-mono-xs);
+}
+
+@media (max-width: 640px) {
+  .nlos-omnibar-input-row {
+    flex-wrap: wrap;
+  }
+
+  .nlos-omnibar-input {
+    flex-basis: calc(100% - 40px);
+  }
+
+  .nlos-omnibar-voice-btn,
+  .nlos-omnibar-action-btn,
+  .nlos-omnibar-submit-btn,
+  .nlos-omnibar-candidate-table th,
+  .nlos-omnibar-candidate-table td {
+    padding-inline: var(--nlos-sp-1);
+  }
+
+  .nlos-omnibar-summary-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .nlos-omnibar-candidate-row {

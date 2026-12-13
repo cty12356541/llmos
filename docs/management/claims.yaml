@@ -1965,6 +1965,7 @@
     - docs/evidence/stage-d/d-gui-campaign-001-cross-platform-workstation-campaign.md
     - docs/evidence/stage-d/reviews/w74-stage-d-exit-gates.md
     - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
+    - docs/evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md
   assurance: H4
   limitations:
     - "已实证非开发者在 L0/L1/L2 零内部架构行话（0 CausalCone/LeaseEpoch/TypedIntent/0x1F/TaskAttempt/ExecutionFiber/receipt_hex）与零 Emoji 下持续使用多应用 4px 平铺、Ctrl+Space 自然语言跨应用目标与歧义澄清、Z4 350ms 安全授权、L1 16 态任务流与 L2 单行按需归因抽屉、L3 正交 DAG 编辑重授权、通知 ActionToken 核销、Ctrl+K 0x1F 零写搜索、ChooserGrant 保存与 [DUI-OFFLINE-001] 断网自治恢复；物理 macOS 触控板硬件巡检与 OS 原生安装器签名公证属发布部署边界"
@@ -2037,13 +2038,17 @@
     - desktop/src-tauri/src/session.rs
     - desktop/src-tauri/src/input_router.rs
   test_refs:
+    - desktop/src-tauri/tests/workstation_identity_side.rs
+    - desktop/src/compositor/__tests__/workstation-identity.test.ts
     - desktop/src-tauri/tests/compositor_wm_side.rs
     - desktop/src/compositor/__tests__/compositor-wm.test.ts
   evidence_refs:
+    - docs/evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md
     - docs/evidence/stage-d/d-compositor-001-five-plane-tiling-wm-and-session.md
     - docs/evidence/stage-d/reviews/w74-stage-d-exit-gates.md
   assurance: H4
   limitations:
+    - "[2026-12-13] 配置、工作区与代次用于本地呈现。接口实测只覆盖本机认证读，Chromium 入口另以模拟宿主复核。"
     - "已实证 Z0-Z4 五平面工作站合成器、DesktopSession (LOCKED/ACTIVE/SUSPENDED/CLOSED) 代际围栏、4px 五模式平铺求解器、30px 可信标题栏、36px 底部贴边任务栏（L0）与 [DUI-LAUNCH-001] 启动器、<16ms L0-L3 披露 Store 及 [DUI-INPUT-001] 五输入源防伪路由；宿主层基于 Tauri v2 WebView 而非裸机 Wayland/DWM 内核驱动（§29.1 非目标）"
   source: "stage-d-progress.md §D.3.1 D-COMPOSITOR-WM + ADR-0025（W70-W74，base 40f9967a）：PARTIAL_PASS"
 
@@ -2058,10 +2063,12 @@
     - desktop/src-tauri/tests/omnibar_multimodal_side.rs
     - desktop/src/views/omnibar/__tests__/omnibar-multimodal.test.ts
   evidence_refs:
+    - docs/evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md
     - docs/evidence/stage-d/d-omnibar-001-command-intent-palette-and-multimodal.md
     - docs/evidence/stage-d/reviews/w74-stage-d-exit-gates.md
   assurance: H4
   limitations:
+    - "[2026-12-13] 当前桌面命令面板仅提供提案预览。保留草稿，不派发新任务，不以确认决定推断业务执行。"
     - "已实证 Z3 Ctrl+Space 按需唤起 580px 4px 圆角实心 Command & Intent Palette（平时 0px 霸屏）、L1/L2 零行话与 L3 TypedIntent 预览、[NL-AMBIG-001] 四轴高风险歧义强制澄清门（未澄清零执行）、InputSource::Voice 语音转写流与内容寻址附件标签；离线本地 ASR 声学模型推理属外部驱动边界"
   source: "stage-d-progress.md §D.3.1 D-OMNIBAR-MULTIMODAL（W71-W74，base 40f9967a）：PARTIAL_PASS"
 

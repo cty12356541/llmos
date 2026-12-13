@@ -1554,9 +1554,22 @@ impl WorkstationHostShell {
 
     #[must_use]
     pub fn new_default_workstation() -> Self {
-        let session = DesktopSessionManager::default_workstation();
-        let compositor = DesktopCompositor::default();
-        Self::new(session, compositor)
+        Self::for_configured_principal(None)
+    }
+
+    /// 只为本地视图选择命名空间，配置值本身不授予任何控制面权限。
+    #[must_use]
+    pub fn for_configured_principal(principal: Option<[u8; 16]>) -> Self {
+        Self::new(
+            DesktopSessionManager::for_configured_principal(principal),
+            DesktopCompositor::default(),
+        )
+    }
+
+    /// 仅在配置主体变化时调用。重建路由、窗口与启动器，保留锁定等会话状态。
+    pub fn rebind_configured_principal(&mut self, principal: Option<[u8; 16]>) {
+        let session = self.session.replacement_for_principal(principal);
+        *self = Self::new(session, DesktopCompositor::default());
     }
 
     /// 执行会话状态转换并自动同步 `FocusAndInputRoute` 的 `session_generation` 与工作区几何。

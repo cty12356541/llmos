@@ -666,11 +666,19 @@ impl DesktopSessionManager {
         })
     }
 
-    /// 默认本地单机工作站会话（用于 `AppState` 默认启动，无 `unwrap`）。
+    /// 未配置连接时使用的本地单机工作站会话。
     #[must_use]
     pub fn default_workstation() -> Self {
-        let principal_id = [0xA1; 16];
-        let workspace_id = [0xB1; 16];
+        Self::for_configured_principal(None)
+    }
+
+    /// 配置主体只决定本地容器和工作区。每次控制面请求仍须独立认证。
+    pub(crate) fn for_configured_principal(configured: Option<[u8; 16]>) -> Self {
+        let configured = configured.filter(|id| *id != [0; 16]);
+        let principal_id = configured.unwrap_or([0xA1; 16]);
+        let workspace_id = configured.map_or([0xB1; 16], |id| {
+            derive_scoped_id_16(b"llmos/desktop/session/main-workspace/v1", &id, &[])
+        });
         let data_scope = derive_scoped_id_16(
             b"llmos/desktop/session/data-container/v1",
             &principal_id,
@@ -684,7 +692,11 @@ impl DesktopSessionManager {
         let profile = UserProfile {
             principal_id,
             display_name: "本地操作员".to_owned(),
-            security_seal_hint: "青松-07".to_owned(),
+            security_seal_hint: if configured.is_some() {
+                "未设置个人印章".to_owned()
+            } else {
+                "青松-07".to_owned()
+            },
             locale: WorkstationLocale::ZhCn,
             theme: WorkstationTheme::GraphiteWorkstation,
             data_container_scope_id: data_scope,
@@ -713,6 +725,14 @@ impl DesktopSessionManager {
             workspaces,
             grants: BTreeMap::new(),
         }
+    }
+
+    /// 连接主体变化后只继承会话的锁定等生命周期状态，旧工作区和瞬态授权随旧壳销毁。
+    pub(crate) fn replacement_for_principal(&self, configured: Option<[u8; 16]>) -> Self {
+        let mut next = Self::for_configured_principal(configured);
+        next.state = self.state;
+        next.session_generation = self.session_generation.saturating_add(1);
+        next
     }
 
     #[must_use]

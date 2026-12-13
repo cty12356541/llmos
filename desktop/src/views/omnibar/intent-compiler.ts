@@ -47,6 +47,7 @@ export type UnresolvedAmbiguityKind =
 
 export type IntentBindingErrorCode =
   | "EMPTY_UTTERANCE"
+  | "SUBMISSION_UNAVAILABLE"
   | "MUTABLE_LATEST_TAG_FORBIDDEN"
   | "NON_AUTHORITATIVE_SEARCH_HIT_FORBIDDEN"
   | "PACKAGE_ID_NOT_APPLICATION_IDENTITY"
@@ -135,9 +136,9 @@ export interface UnresolvedAmbiguity {
 export interface CandidateInterpretationRow {
   readonly candidateId: string;
   readonly targetAppName: string;
-  readonly targetApplicationIdHex: string;
-  readonly targetInstallationIdHex: string;
-  readonly targetGeneration: number;
+  readonly targetApplicationIdHex: string | null;
+  readonly targetInstallationIdHex: string | null;
+  readonly targetGeneration: number | null;
   readonly affectedScopeSummary: string;
   readonly sideEffectLevel: CandidateSideEffectLevel;
   readonly sideEffectLabel: string;
@@ -207,6 +208,7 @@ export interface SubmittedActionProposal {
 
 export interface IntentCompileInput {
   readonly utterance: string;
+  readonly previewOnly?: boolean;
   readonly attachments?: readonly AttachmentChipModel[];
   readonly catalog?: readonly VerifiedApplicationCatalogItem[];
   readonly explicitDependency?: ExplicitDependencyPinInput;
@@ -423,14 +425,14 @@ function verifyExplicitDependencyBinding(
 
     if (
       pin.expectedGeneration !== undefined &&
-      pin.expectedGeneration < matched.currentGeneration
+      pin.expectedGeneration !== matched.currentGeneration
     ) {
       throw new IntentBindingError(
         "STALE_TARGET_GENERATION",
         locale === "en-US"
-          ? "Target application was upgraded in the background; refresh the proposal before submitting."
-          : "目标应用已在后台升级至新修订版，请刷新意图预览后再提交。",
-        `Stale target generation ${pin.expectedGeneration} < current ${matched.currentGeneration}`,
+          ? "The installed version differs from the selected version. Refresh the preview."
+          : "安装版本与所选版本不一致，请刷新预览。",
+        `Target generation ${pin.expectedGeneration} differs from current ${matched.currentGeneration}`,
       );
     }
 
@@ -509,7 +511,15 @@ function matchCatalogApplications(
     const tokens = [entry.displayName, ...(entry.keywords ?? [])];
     if (
       tokens.some(
-        (tok) => tok.trim().length > 0 && lower.includes(tok.trim().toLowerCase()),
+        (tok) => {
+          const token = tok.trim().toLowerCase();
+          if (!token) return false;
+          // A numbered catalog label such as #1 must never match #10 or #12.
+          for (let i = lower.indexOf(token); i !== -1; i = lower.indexOf(token, i + 1)) {
+            if (!/\d$/.test(token) || !/\d/.test(lower.charAt(i + token.length))) return true;
+          }
+          return false;
+        },
       )
     ) {
       matched.push(entry);
@@ -531,19 +541,6 @@ function classifyIntentKind(utterance: string): CompiledIntentKind {
   return "BACKGROUND_TASK";
 }
 
-function defaultCatalogFallback(
-  locale: WorkstationLocale,
-): VerifiedApplicationCatalogItem {
-  return {
-    applicationIdHex: "11".repeat(16),
-    installationIdHex: "22".repeat(16),
-    currentGeneration: 1,
-    displayName: locale === "en-US" ? "Workspace Assistant" : "工作区台面工具",
-    defaultScopeSummary:
-      locale === "en-US" ? "Current active workspace" : "当前活动工作区",
-  };
-}
-
 export function compileIntentAndProposal(
   input: IntentCompileInput,
 ): CompiledIntentBundle {
@@ -560,7 +557,12 @@ export function compileIntentAndProposal(
   }
 
   const attachments = input.attachments ?? [];
-  const catalog = input.catalog ?? [];
+  const catalog = (input.catalog ?? []).filter((item) =>
+    HEX_32_RE.test(item.applicationIdHex) &&
+    HEX_32_RE.test(item.installationIdHex) &&
+    Number.isSafeInteger(item.currentGeneration) &&
+    item.currentGeneration > 0,
+  );
   const workspaceIdHex =
     input.workspaceIdHex && HEX_32_RE.test(input.workspaceIdHex)
       ? input.workspaceIdHex.toLowerCase()
@@ -648,21 +650,15 @@ export function compileIntentAndProposal(
     });
   }
 
-  const primaryCatalogItem =
-    explicitApp !== null
-      ? {
-          applicationIdHex: explicitApp.applicationIdHex,
-          installationIdHex: explicitApp.installationIdHex,
-          currentGeneration: explicitApp.generation,
-          displayName: explicitApp.displayName,
-        }
-      : matchedApps[0] ?? catalog[0] ?? defaultCatalogFallback(locale);
+  const primaryCatalogItem = matchedApps.length === 1 ? matchedApps[0] : null;
+  const unboundLabel = locale === "en-US" ? "No app selected" : "尚未指定应用";
 
   const candidates = buildAmbiguityCandidates({
     utterance: normalizedUtterance,
     ambiguities,
     matchedApps,
     primaryItem: primaryCatalogItem,
+    unboundLabel,
     effectiveCap,
     requestedCeiling,
     workspaceName:
@@ -677,19 +673,20 @@ export function compileIntentAndProposal(
       ? candidates.find((c) => c.candidateId === input.selectedCandidateId) ?? null
       : null;
 
-  const chosenApp: ResolvedApplicationHandle = validSelectedCandidate
+  const target = validSelectedCandidate
+    ? matchedApps.find((item) =>
+        item.applicationIdHex.toLowerCase() === validSelectedCandidate.targetApplicationIdHex &&
+        item.installationIdHex.toLowerCase() === validSelectedCandidate.targetInstallationIdHex &&
+        item.currentGeneration === validSelectedCandidate.targetGeneration)
+    : primaryCatalogItem;
+  const chosenApp: ResolvedApplicationHandle | null = target
     ? {
-        applicationIdHex: validSelectedCandidate.targetApplicationIdHex,
-        installationIdHex: validSelectedCandidate.targetInstallationIdHex,
-        generation: validSelectedCandidate.targetGeneration,
-        displayName: validSelectedCandidate.targetAppName,
+        applicationIdHex: target.applicationIdHex.toLowerCase(),
+        installationIdHex: target.installationIdHex.toLowerCase(),
+        generation: target.currentGeneration,
+        displayName: target.displayName,
       }
-    : {
-        applicationIdHex: primaryCatalogItem.applicationIdHex.toLowerCase(),
-        installationIdHex: primaryCatalogItem.installationIdHex.toLowerCase(),
-        generation: primaryCatalogItem.currentGeneration,
-        displayName: primaryCatalogItem.displayName,
-      };
+    : null;
 
   const finalUndoClass: ProposalUndoClass = validSelectedCandidate
     ? validSelectedCandidate.undoClass
@@ -721,24 +718,28 @@ export function compileIntentAndProposal(
     : affectedFilesPart;
 
   const unitLabel = locale === "en-US" ? "units" : "单位";
-  const resourceCeilingLabel =
-    locale === "en-US"
+  const resourceCeilingLabel = input.previewOnly
+    ? locale === "en-US"
+      ? `Example budget of ${finalCeilingUnits} / ${effectiveCap} ${unitLabel}`
+      : `示例预算 ${finalCeilingUnits} / ${effectiveCap} ${unitLabel}`
+    : locale === "en-US"
       ? `Up to ${finalCeilingUnits} ${unitLabel} (Allowance ${effectiveCap} ${unitLabel})`
       : `上限 ${finalCeilingUnits} ${unitLabel}（当前可用上限 ${effectiveCap} ${unitLabel}）`;
 
-  const dependencySummaryLabel =
-    locale === "en-US"
-      ? `${chosenApp.displayName} (Verified install rev #${chosenApp.generation})`
-      : `${chosenApp.displayName}（已核验安装修订 #${chosenApp.generation}）`;
+  const dependencySummaryLabel = chosenApp
+    ? locale === "en-US"
+      ? `${chosenApp.displayName} (installed revision #${chosenApp.generation})`
+      : `${chosenApp.displayName}（安装修订 #${chosenApp.generation}）`
+    : unboundLabel;
 
   const intentPayloadSeed = [
     normalizedUtterance,
     workspaceIdHex,
     principalIdHex,
     String(sessionGeneration),
-    chosenApp.applicationIdHex,
-    chosenApp.installationIdHex,
-    String(chosenApp.generation),
+    chosenApp?.applicationIdHex ?? "",
+    chosenApp?.installationIdHex ?? "",
+    String(chosenApp?.generation ?? ""),
     attachments.map((a) => `${a.attachmentId}:${a.contentDigestHex}`).join(","),
   ].join("|");
 
@@ -776,12 +777,9 @@ export function compileIntentAndProposal(
           ? "WORKSPACE"
           : "TASK";
 
-  const compiledControlCommandPreview = buildControlCommandPreview(
-    intentKind,
-    chosenApp,
-    workspaceIdHex,
-    idempotencyKeyHex,
-  );
+  const compiledControlCommandPreview = chosenApp
+    ? buildControlCommandPreview(intentKind, chosenApp, workspaceIdHex, idempotencyKeyHex)
+    : "UNRESOLVED_APPLICATION";
 
   const requiresZ4Consent =
     finalUndoClass === "IRREVERSIBLE" ||
@@ -790,8 +788,8 @@ export function compileIntentAndProposal(
     effectiveTaintFlags.includes("CONFIDENTIAL_SECRET") ||
     effectiveTaintFlags.includes("CROSS_APPLICATION");
 
-  const canSubmit =
-    ambiguities.length === 0 || validSelectedCandidate !== null;
+  const canSubmit = !input.previewOnly && chosenApp !== null &&
+    (ambiguities.length === 0 || validSelectedCandidate !== null);
 
   const typedIntent: TypedIntentEnvelope = {
     schemaId: TYPED_INTENT_SCHEMA_ID,
@@ -812,7 +810,7 @@ export function compileIntentAndProposal(
   const proposal: ActionProposalPreview = {
     proposalSchemaId: ACTION_PROPOSAL_SCHEMA_ID,
     proposalDigestHex,
-    targetApplicationLabel: chosenApp.displayName,
+    targetApplicationLabel: chosenApp?.displayName ?? unboundLabel,
     affectedScopeLabel,
     resourceCeilingLabel,
     undoClass: finalUndoClass,
@@ -863,7 +861,8 @@ function buildAmbiguityCandidates(params: {
   readonly utterance: string;
   readonly ambiguities: readonly UnresolvedAmbiguity[];
   readonly matchedApps: readonly VerifiedApplicationCatalogItem[];
-  readonly primaryItem: VerifiedApplicationCatalogItem;
+  readonly primaryItem: VerifiedApplicationCatalogItem | null;
+  readonly unboundLabel: string;
   readonly effectiveCap: number;
   readonly requestedCeiling: number;
   readonly workspaceName: string;
@@ -936,6 +935,13 @@ function buildAmbiguityCandidates(params: {
   const boundedCeiling = Math.min(effectiveCap, Math.max(24, Math.round(effectiveCap * 0.6)));
   const conservativeId = "cand-conservative-safe";
   const escalatedId = "cand-direct-elevated";
+  // A risk choice can refine a preview without selecting any installation.
+  const target = {
+    targetAppName: primaryItem?.displayName ?? params.unboundLabel,
+    targetApplicationIdHex: primaryItem?.applicationIdHex.toLowerCase() ?? null,
+    targetInstallationIdHex: primaryItem?.installationIdHex.toLowerCase() ?? null,
+    targetGeneration: primaryItem?.currentGeneration ?? null,
+  };
 
   const conservativeScope =
     locale === "en-US"
@@ -957,10 +963,7 @@ function buildAmbiguityCandidates(params: {
   return [
     {
       candidateId: conservativeId,
-      targetAppName: primaryItem.displayName,
-      targetApplicationIdHex: primaryItem.applicationIdHex.toLowerCase(),
-      targetInstallationIdHex: primaryItem.installationIdHex.toLowerCase(),
-      targetGeneration: primaryItem.currentGeneration,
+      ...target,
       affectedScopeSummary: conservativeScope,
       sideEffectLevel: "REVERSIBLE_WRITE",
       sideEffectLabel: formatSideEffectLabel("REVERSIBLE_WRITE", locale),
@@ -973,16 +976,13 @@ function buildAmbiguityCandidates(params: {
           : `常规限额内（${boundedCeiling} / ${effectiveCap} ${unitLabel}）`,
       candidateDigestHex: deriveDeterministicHex(
         "llmos/stage-d/omnibar/candidate/v1",
-        `${conservativeId}|${primaryItem.applicationIdHex}|LOSSLESS|${boundedCeiling}|${utterance}`,
+        `${conservativeId}|${target.targetApplicationIdHex ?? ""}|LOSSLESS|${boundedCeiling}|${utterance}`,
         64,
       ),
     },
     {
       candidateId: escalatedId,
-      targetAppName: primaryItem.displayName,
-      targetApplicationIdHex: primaryItem.applicationIdHex.toLowerCase(),
-      targetInstallationIdHex: primaryItem.installationIdHex.toLowerCase(),
-      targetGeneration: primaryItem.currentGeneration,
+      ...target,
       affectedScopeSummary: directScope,
       sideEffectLevel: directSideEffect,
       sideEffectLabel: formatSideEffectLabel(directSideEffect, locale),
@@ -999,7 +999,7 @@ function buildAmbiguityCandidates(params: {
             : `${requestedCeiling} / ${effectiveCap} ${unitLabel}`,
       candidateDigestHex: deriveDeterministicHex(
         "llmos/stage-d/omnibar/candidate/v1",
-        `${escalatedId}|${primaryItem.applicationIdHex}|${directUndo}|${requestedCeiling}|${utterance}`,
+        `${escalatedId}|${target.targetApplicationIdHex ?? ""}|${directUndo}|${requestedCeiling}|${utterance}`,
         64,
       ),
     },
@@ -1032,6 +1032,16 @@ export function finalizeProposalForSubmission(
         : "存在待澄清的执行歧义，请先在对比表中选择一项候选解释后再继续。",
       proposal.unresolvedAmbiguities.map((a) => a.kind),
       proposal.candidates.map((c) => c.candidateId),
+    );
+  }
+
+  if (!typedIntent.resolvedApplication || !proposal.canSubmit) {
+    throw new IntentBindingError(
+      typedIntent.resolvedApplication ? "SUBMISSION_UNAVAILABLE" : "UNVERIFIED_DEPENDENCY_HANDLE",
+      locale === "en-US"
+        ? "Not submitted. This draft cannot be sent for execution."
+        : "未提交。当前草稿无法交付执行。",
+      "No bound application or task submission is unavailable",
     );
   }
 

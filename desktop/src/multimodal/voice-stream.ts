@@ -610,6 +610,18 @@ export class VoiceInputController {
     this.emit();
   }
 
+  /** A new owner must obtain fresh device grants and start with an empty transcript. */
+  public resetForNewContext(): void {
+    this.mode = "push-to-talk";
+    this.committedTranscript = "";
+    this.micPermission = "PROMPT_REQUIRED";
+    this.cameraPermission = "PROMPT_REQUIRED";
+    this.screenCapturePermission = "PROMPT_REQUIRED";
+    this.cameraActive = false;
+    this.screenCaptureActive = false;
+    this.resetToIdle();
+  }
+
   public setCameraCapture(
     permission: HardwarePermissionGrant,
     active: boolean,

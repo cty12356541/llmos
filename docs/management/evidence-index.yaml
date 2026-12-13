@@ -1174,6 +1174,12 @@
   scope: "crates/nlos-notify/src/attention.rs 实现 #![forbid(unsafe_code)] 人类注意力策略控制器 AttentionPolicyController 及独立 WAL+FULL 边车库 attention-policy.db v1（notify-service.db v2 零改动），强守双队列隔离（500 条普通洪泛 0 饥饿）、静默时段（含跨午夜 22:00..07:00 与负 UTC 偏移）、同类窗口聚合、单应用/全局频控、付费绕过拒接（REJECTED_PAYMENT_BYPASS）、非受信应用伪造 ConsentPrompt/SystemCritical 拒接（REJECTED_UNTRUSTED_ORIGIN）、幂等重放与 SQLite BEFORE UPDATE/DELETE 不可变审计回执（nlos-notify 42 passed / 0 failed，含 13 项集成对抗）；桌面 Tauri Z4/通知中心连线（DEL-UX）与真实人类长稳试点（DEL-FIELD，H8=0）未做"
   assurance: H4
   date: "2026-11-22"
+- id: d-omnibar-002-desktop-preview-20261213
+  path: docs/evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md
+  title: "D-OMNIBAR-002 桌面预览、工作站会话与迟回复核"
+  scope: "macOS 桌面组件、本机认证读和模拟宿主的入口复验。预览明确未提交，隔离锁定、换人和旧连接。未接入任务创建。"
+  assurance: H4
+  date: "2026-12-13"
 - id: e-trial-001-llm-http-driver
   path: docs/evidence/stage-e/e-trial-001-llm-http-driver.md
   title: "E-TRIAL-001: Bounded Local HTTP/1.1 KeyPool LLM Driver Plane, 5D Token Budget Enforcement Shim, and NL Intent Guardrail Evidence (W77-PRE-B / W77-PRE-D / W77-PRE-INT)"

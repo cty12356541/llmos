@@ -1368,6 +1368,183 @@ async function main(): Promise<void> {
     },
   );
 
+  await runSuite(
+    "11. Desktop preview keeps both handoffs editable and never opens consent or reports submission",
+    async () => {
+      for (const locale of ["zh-CN", "en-US"] as const) {
+        const { doc, createHost } = createMockDocument();
+        const host = createHost();
+        const compositor = createWorkstationCompositor({ initialLocale: locale, doc });
+        compositor.mount(host as unknown as HTMLElement, { doc });
+        const { controller, unbind } = bindOmnibarToCompositor(compositor, undefined, { doc });
+        controller.setCatalog(sampleCatalog());
+        compositor.setDisclosure("L2");
+        compositor.handleKeydown({ key: " ", ctrlKey: true });
+        controller.addAttachment(createScreenshotAttachment({
+          label: "draft.png", byteLength: 1024, contentDigestHex: "cd".repeat(32),
+        }));
+        for (const [utterance, needsConsent] of [
+          [locale === "zh-CN" ? "整理文档工作台报告" : "Organize document notes", false],
+          [locale === "zh-CN" ? "文档工作台报告转发到归档" : "Forward to archive from document", true],
+        ] as const) {
+          controller.setDraftUtterance(utterance);
+          if (needsConsent) {
+            const rows = host.findAll((el) => el.getAttribute("data-candidate-id") !== null);
+            assert(rows.length >= 2, "The comparison table remains interactive");
+            rows[1]!.click();
+          }
+          const bundle = controller.getSnapshot().compiledBundle!;
+          assert(bundle.proposal.requiresZ4Consent === needsConsent, "Both handoffs exercised");
+          if (needsConsent) assert(!!bundle.proposal.clarificationDigestHex, "Choice retained");
+          assert(controller.handleKeyDown({ key: "Enter" }).action === "blocked", "Enter cannot submit");
+          const button = host.findAll((el) => el.getAttribute("data-omnibar-action") === "submit")[0]!;
+          assert(button.disabled, "Unavailable submit is visibly disabled");
+          button.click(); // Synthetic events bypass native disabled-button behavior.
+          const snap = controller.getSnapshot();
+          assert(!snap.compiledBundle!.proposal.canSubmit, "Desktop cannot finalize local previews");
+          assert(snap.lastSubmittedProposal === null && snap.lastCloseReason !== "submitted", "No false handoff");
+          assert(snap.open && !compositor.getSnapshot().z4Active, "No local authorization");
+          assert(snap.draftUtterance === utterance && snap.attachments.length === 1, "Draft and attachment retained");
+          const html = renderOmnibarPaletteHtml(snap);
+          for (const text of [host.textContent, html]) {
+            assert(text.includes(locale === "zh-CN" ? "未提交" : "Not submitted"), "Bilingual status");
+            assert(text.includes(locale === "zh-CN" ? "仅支持预览" : "preview only"), "Reason visible");
+            assert(text.includes(locale === "zh-CN" ? "示例用量与上限" : "Example usage and limits"), "No invented budget grant");
+            assert(!/已核验安装|已核验依赖|Verified install|Verified Dependency|Enter 提交|Enter submit/.test(text), "No unearned claims or shortcuts");
+          }
+          controller.dismissEscape();
+          compositor.handleKeydown({ key: " ", ctrlKey: true });
+          assert(controller.getSnapshot().draftUtterance === utterance, "Reopening restores editable draft");
+        }
+        unbind();
+        compositor.unmount();
+      }
+      const fs = await importBuiltin<NodeFsLike>("node:fs");
+      const url = await importBuiltin<NodeUrlLike>("node:url");
+      const mainSource = fs.readFileSync(url.fileURLToPath(new URL("../../../main.ts", import.meta.url).href), "utf-8");
+      assert(/bindOmnibarToCompositor\(\s*compositor,\s*undefined,/.test(mainSource), "Desktop uses tested default binding");
+      assert(!mainSource.includes("NLOS Workstation Verified"), "No fabricated publisher assertion");
+    },
+  );
+
+  await runSuite(
+    "12. Empty, unmatched and ambiguous targets never inherit a fabricated or first installation",
+    () => {
+      for (const catalog of [[], sampleCatalog()]) {
+        let callbacks = 0;
+        const ctrl = createOmnibarPaletteController({ catalog, onSubmitProposal: () => { callbacks += 1; } });
+        ctrl.openPalette();
+        for (const utterance of ["整理未知应用", "转发到未知应用"]) {
+          ctrl.setDraftUtterance(utterance);
+          const candidate = ctrl.getSnapshot().compiledBundle!.proposal.candidates[0];
+          if (candidate) ctrl.selectCandidate(candidate.candidateId);
+          const bundle = ctrl.getSnapshot().compiledBundle!;
+          assert(bundle.typedIntent.resolvedApplication === null, "No target invented");
+          assert(!bundle.proposal.canSubmit, "Unmatched preview is never executable");
+          assert(!bundle.typedIntent.compiledControlCommandPreview.includes("app="), "No fabricated command target");
+          assert(ctrl.handleKeyDown({ key: "Enter" }).action === "blocked", "Cannot authorize unresolved target");
+          assert(callbacks === 0 && ctrl.getSnapshot().open, "Unresolved draft stays local");
+        }
+      }
+      const ctrl = createOmnibarPaletteController({ catalog: sampleCatalog() });
+      ctrl.setDraftUtterance("整理笔记");
+      const before = ctrl.getSnapshot().compiledBundle!;
+      assert(before.typedIntent.resolvedApplication === null, "Multiple matches require explicit selection");
+      ctrl.selectCandidate(before.proposal.candidates[1]!.candidateId);
+      assert(ctrl.getSnapshot().compiledBundle!.typedIntent.resolvedApplication?.applicationIdHex === sampleCatalog()[1]!.applicationIdHex, "Only the selected target is bound");
+      ctrl.setCatalog([...sampleCatalog()].reverse());
+      assert(ctrl.getSnapshot().compiledBundle!.typedIntent.resolvedApplication === null, "A catalog refresh cannot reuse a row index");
+    },
+  );
+
+  await runSuite("13. Owner changes invalidate drafts, device grants, app pins and late replies", async () => {
+    const compositor = createWorkstationCompositor();
+    let finishStatus!: (result: KeyPoolStatusDto) => void;
+    const { controller, unbind } = bindOmnibarToCompositor(compositor, undefined, {
+      probeKeyPoolStatus: () => new Promise((resolve) => { finishStatus = resolve; }),
+      requestKeyPoolAssist: async () => { throw new Error("offline"); },
+    });
+    controller.setCatalog(sampleCatalog());
+    controller.openPalette();
+    controller.setDraftUtterance("A-private 记录", {
+      explicitDependency: sampleCatalog()[0],
+      requestedBudgetOverrideUnits: 987,
+    });
+    controller.addAttachment(createScreenshotAttachment({
+      label: "A-private.png", byteLength: 42, contentDigestHex: "cf".repeat(32),
+    }));
+    controller.voiceController.grantMicPermission(10);
+    controller.startPushToTalk({ nowMonoMs: 20 });
+    controller.voiceController.commitTranscript("A-private voice", 25);
+    controller.startPushToTalk({ nowMonoMs: 30 });
+    controller.voiceController.appendStreamingTranscript("A-private stream", { nowMonoMs: 40 });
+    controller.voiceController.setCameraCapture("GRANTED", true);
+    controller.voiceController.setScreenCapture("GRANTED", true);
+    const choice = controller.getSnapshot().compiledBundle!.proposal.candidates[0]!;
+    controller.selectCandidate(choice.candidateId);
+    const assist = controller.runKeyPoolAssist();
+    const owner = controller.contextRevision;
+    const a = compositor.getSnapshot().activePrincipal;
+    compositor.switchUser({ ...a, principalIdHex: "df".repeat(16), displayName: "B" });
+    finishStatus({ diagnosticSummary: "A-private" } as KeyPoolStatusDto);
+    await assist;
+    const snap = controller.getSnapshot();
+    assert(owner !== controller.contextRevision, "Old installation list results must be invalidated");
+    assert(!JSON.stringify(snap).includes("A-private"), "Neither draft nor late result crosses principals");
+    assert(!snap.keyPoolAssistPending && !snap.selectedCandidateId && !snap.compiledBundle, "No stale preview");
+    assert(!compositor.renderShellHtml().includes('data-hw-capture="microphone"'), "Tray cleared immediately");
+    assert(Object.values(snap.voice.devicePermissions).every((v) => v === false || v === "PROMPT_REQUIRED"), "No inherited device permission");
+    controller.openPalette();
+    assert(controller.startPushToTalk({ nowMonoMs: 60 }).phase === "RequestingMicPermission", "B needs a fresh grant");
+    controller.setDraftUtterance("文档工作台");
+    const preview = controller.getSnapshot().compiledBundle!;
+    assert(preview.typedIntent.resolvedApplication === null && preview.proposal.budgetPreview.requestedCeiling !== 987, "Old catalog, pin and override gone");
+    compositor.lockSession();
+    compositor.unlockSession();
+    controller.openPalette();
+    assert(controller.getSnapshot().draftUtterance === "文档工作台", "Lock is not sign-out");
+    const other = compositor.getSnapshot().workspaces[1]!;
+    compositor.switchWorkspace(other.workspaceIdHex);
+    assert(controller.getSnapshot().draftUtterance === "", "Other workspace starts clean");
+    controller.setDraftUtterance("private before sign-out");
+    compositor.closeSession();
+    assert(!controller.getSnapshot().draftUtterance, "Sign-out discards remaining draft");
+    unbind();
+  });
+
+  await runSuite("14. Numbered app labels match complete numbers", () => {
+    const catalog = sampleCatalog().map((item, i) => ({ ...item, displayName: "已安装应用 #" + (i ? "12" : "1") }));
+    for (const n of [1, 10, 11, 12, 13, 101]) {
+      const name = "已安装应用 #" + n;
+      const b = compileIntentAndProposal({ utterance: "打开" + name, catalog });
+      assert((b.typedIntent.resolvedApplication?.displayName ?? null) === ([1, 12].includes(n) ? name : null), "Complete numeric token " + n);
+    }
+  });
+
+  await runSuite("15. A workspace can recover its own application preview without sharing a draft or catalog", () => {
+    const compositor = createWorkstationCompositor();
+    const { controller, unbind } = bindOmnibarToCompositor(compositor);
+    const [home, other] = compositor.getSnapshot().workspaces;
+    const owner = compositor.getSnapshot().activePrincipal;
+    controller.setCatalog(sampleCatalog());
+    const match = () => controller.setDraftUtterance("打开文档工作台").compiledBundle!.typedIntent.resolvedApplication;
+    assert(!!match(), "Initial installation list supplied by host");
+    compositor.switchWorkspace(other!.workspaceIdHex);
+    assert(!match(), "Another workspace cannot see home installations");
+    compositor.switchWorkspace(home!.workspaceIdHex);
+    assert(!controller.getSnapshot().draftUtterance && !!match(), "Return to original workspace restores app preview only");
+    controller.setCatalog([]);
+    compositor.switchWorkspace(other!.workspaceIdHex);
+    compositor.switchWorkspace(home!.workspaceIdHex);
+    assert(!match(), "A refreshed empty list does not resurrect removed installations");
+    controller.setCatalog(sampleCatalog());
+    compositor.switchUser({ ...owner, principalIdHex: "af".repeat(16) });
+    assert(!match(), "No installation disclosure to another account");
+    compositor.switchUser(owner);
+    assert(!match(), "Returning from another account requires an authenticated refresh");
+    unbind();
+  });
+
   console.log(
     `All ${passedSuites} Stage D Omnibar & Multimodal suites passed (${passedAssertions} assertions).`,
   );

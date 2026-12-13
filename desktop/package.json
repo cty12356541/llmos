@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "test": "tsx --test \"src/**/__tests__/*.test.ts\" \"e2e/__tests__/*.test.ts\"",
     "preview": "vite preview",
     "tauri": "tauri",
     "dev:server": "cargo run --manifest-path src-tauri/Cargo.toml --features dev-fixture --example dev_server"
@@ -18,6 +19,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.11.5",
+    "tsx": "4.23.15",
     "typescript": "~5.9.3",
     "vite": "^7.0.0"
   }

@@ -7,7 +7,7 @@
 //   - Hidden by default (0px permanent top footprint; never a fixed giant top bar).
 //   - Summoned via Ctrl+Space (or Cmd+Space) or the 26px taskbar trigger slot at z-index: 460, 4px radius.
 //   - Dismissed via Escape or outside click while preserving in-progress draft utterance & attachments
-//     unless explicitly cleared.
+//     within the same principal, workspace and session.
 //   - L1/L2 visible DOM/HTML contains zero internal architecture jargon across zh-CN & en-US.
 //   - L3 diagnostic metadata is strictly gated behind disclosure === "L3" and class="nlos-l3-only".
 
@@ -73,6 +73,7 @@ export interface OmnibarKeyInput {
 
 export interface OmnibarPaletteSnapshot {
   readonly open: boolean;
+  readonly previewOnly: boolean;
   readonly zIndex: typeof OMNIBAR_Z_INDEX;
   readonly borderRadiusPx: typeof OMNIBAR_BORDER_RADIUS_PX;
   readonly topPermanentFootprintPx: typeof OMNIBAR_TOP_PERMANENT_FOOTPRINT_PX;
@@ -102,6 +103,7 @@ export interface OmnibarPaletteSnapshot {
 }
 
 export interface OmnibarPaletteControllerOptions {
+  readonly previewOnly?: boolean;
   readonly initialLocale?: WorkstationLocale;
   readonly initialDisclosure?: DisclosureLevel;
   readonly initialSessionState?: DesktopSessionStateDto;
@@ -139,6 +141,10 @@ interface OmnibarCopy {
   readonly submitReadyLabel: string;
   readonly submitSecurityLabel: string;
   readonly submitClarifyBlockedLabel: string;
+  readonly previewOnlyLabel: string;
+  readonly previewOnlyStatus: string;
+  readonly missingTargetStatus: string;
+  readonly previewShortcutHint: string;
   readonly poolOnlineBadge: string;
   readonly poolFallbackBadge: string;
   readonly poolDisconnectedBadge: string;
@@ -178,6 +184,10 @@ const OMNIBAR_COPY: Readonly<Record<WorkstationLocale, OmnibarCopy>> = {
     submitReadyLabel: "提交执行",
     submitSecurityLabel: "进入系统安全确认",
     submitClarifyBlockedLabel: "请先选择候选方案",
+    previewOnlyLabel: "仅预览",
+    previewOnlyStatus: "未提交。此面板目前仅支持预览，无法创建任务。你可以继续编辑草稿。",
+    missingTargetStatus: "未提交。请明确指定一个已安装的应用。",
+    previewShortcutHint: "Ctrl+Space 切换面板 · Esc 收起",
     poolOnlineBadge: "本地模型池 · 在线",
     poolFallbackBadge: "本地模型池 · 离线回退",
     poolDisconnectedBadge: "本地模型池 · 未连接",
@@ -192,7 +202,7 @@ const OMNIBAR_COPY: Readonly<Record<WorkstationLocale, OmnibarCopy>> = {
     targetAppKey: "目标应用",
     affectedScopeKey: "作用范围",
     budgetCeilingKey: "资源上限",
-    dependencyKey: "已核验依赖",
+    dependencyKey: "安装信息",
     l2CompensationKey: "回退保障",
     l2SourceNoticeKey: "数据来源标记",
     l2ResourceBarKey: "水位预算对照",
@@ -215,6 +225,10 @@ const OMNIBAR_COPY: Readonly<Record<WorkstationLocale, OmnibarCopy>> = {
     submitReadyLabel: "Run Proposal",
     submitSecurityLabel: "Continue to Security Check",
     submitClarifyBlockedLabel: "Select a Candidate First",
+    previewOnlyLabel: "Preview only",
+    previewOnlyStatus: "Not submitted. This palette supports preview only and cannot create tasks. You can keep editing your draft.",
+    missingTargetStatus: "Not submitted. Specify an installed app first.",
+    previewShortcutHint: "Ctrl+Space toggle · Esc dismiss",
     poolOnlineBadge: "Local Model Pool · Online",
     poolFallbackBadge: "Local Model Pool · Local Fallback",
     poolDisconnectedBadge: "Local Model Pool · Disconnected",
@@ -229,7 +243,7 @@ const OMNIBAR_COPY: Readonly<Record<WorkstationLocale, OmnibarCopy>> = {
     targetAppKey: "Target App",
     affectedScopeKey: "Affected Scope",
     budgetCeilingKey: "Resource Ceiling",
-    dependencyKey: "Verified Dependency",
+    dependencyKey: "Installation",
     l2CompensationKey: "Rollback Guarantee",
     l2SourceNoticeKey: "Source Handling",
     l2ResourceBarKey: "Allowance Watermark",
@@ -338,14 +352,14 @@ function buildClientOfflineFallbackAssist(
   const steps =
     locale === "en-US"
       ? [
-          `Verify target scope and verified dependencies for: ${utterance}`,
+          `Check the target and dependencies for ${utterance}`,
           "Check active workspace resource ceiling before execution",
           isDestructive
             ? "Require explicit candidate selection and system security confirmation"
             : "Preview reversible action summary before submission",
         ]
       : [
-          `核对请求目标与已核验依赖：${utterance}`,
+          `核对请求目标与依赖信息：${utterance}`,
           "检查当前工作区资源上限与作用范围",
           isDestructive
             ? "执行前须点选明确候选解释并通过系统安全确认"
@@ -474,6 +488,10 @@ export class OmnibarPaletteController {
   private currentBudgetUsageUnits: number;
   private requestedBudgetOverrideUnits: number | undefined = undefined;
   private catalog: VerifiedApplicationCatalogItem[];
+  private previousPreviewCatalog: {
+    readonly workspaceIdHex: string;
+    readonly items: VerifiedApplicationCatalogItem[];
+  } | null = null;
   private explicitDependency: ExplicitDependencyPinInput | undefined = undefined;
   private draftUtterance = "";
   private attachments: AttachmentChipModel[] = [];
@@ -490,9 +508,16 @@ export class OmnibarPaletteController {
   private keyPoolAssist: KeyPoolIntentAssistDto | null = null;
   private keyPoolAssistPending = false;
   private assistRequestSeq = 0;
+  private ownerRevision = 0;
+
+  /** Changes on every ownership boundary, even if the original user later returns. */
+  public get contextRevision(): number {
+    return this.ownerRevision;
+  }
 
   public readonly voiceController: VoiceInputController;
   private readonly onSubmitProposal?: (submitted: SubmittedActionProposal) => void;
+  private readonly previewOnly: boolean;
   private readonly clearDraftOnDirectSubmit: boolean;
   private readonly probeKeyPoolStatusFn?: () => Promise<KeyPoolStatusDto>;
   private readonly requestKeyPoolAssistFn?: (
@@ -520,6 +545,7 @@ export class OmnibarPaletteController {
     this.currentBudgetUsageUnits = options?.currentBudgetUsageUnits ?? 18;
     this.catalog = [...(options?.catalog ?? [])];
     this.onSubmitProposal = options?.onSubmitProposal;
+    this.previewOnly = options?.previewOnly ?? false;
     this.clearDraftOnDirectSubmit = options?.clearDraftOnDirectSubmit ?? false;
     this.keyPoolStatus = options?.initialKeyPoolStatus ?? null;
     this.probeKeyPoolStatusFn = options?.probeKeyPoolStatus;
@@ -558,6 +584,7 @@ export class OmnibarPaletteController {
   public getSnapshot(): OmnibarPaletteSnapshot {
     return {
       open: this.open,
+      previewOnly: this.previewOnly,
       zIndex: OMNIBAR_Z_INDEX,
       borderRadiusPx: OMNIBAR_BORDER_RADIUS_PX,
       topPermanentFootprintPx: OMNIBAR_TOP_PERMANENT_FOOTPRINT_PX,
@@ -593,6 +620,7 @@ export class OmnibarPaletteController {
     try {
       this.compiledBundle = compileIntentAndProposal({
         utterance: this.draftUtterance,
+        previewOnly: this.previewOnly,
         attachments: this.attachments,
         catalog: this.catalog,
         explicitDependency: this.explicitDependency,
@@ -607,7 +635,8 @@ export class OmnibarPaletteController {
         locale: this.locale,
       });
       this.bindingError = null;
-      if (this.compiledBundle.proposal.canSubmit) {
+      if (this.compiledBundle.proposal.selectedCandidateId !== null ||
+          this.compiledBundle.proposal.unresolvedAmbiguities.length === 0) {
         this.lastClarificationBlockMessage = null;
       }
     } catch (err) {
@@ -685,6 +714,9 @@ export class OmnibarPaletteController {
 
   public setCatalog(catalog: readonly VerifiedApplicationCatalogItem[]): void {
     this.catalog = [...catalog];
+    this.previousPreviewCatalog = null;
+    // A row number can refer to a different installation after a refresh.
+    this.selectedCandidateId = null;
     this.recompileCurrentDraft();
     this.emitAndRefreshDom();
   }
@@ -696,6 +728,25 @@ export class OmnibarPaletteController {
     readonly effectiveBudgetCapUnits?: number;
     readonly currentBudgetUsageUnits?: number;
   }): void {
+    const samePrincipal = context.principalIdHex === undefined ||
+      context.principalIdHex === this.principalIdHex;
+    if (context.workspaceIdHex !== this.workspaceIdHex || !samePrincipal) {
+      // Only a local preview may reuse the last list on a same-session return.
+      // Never cache launcher actions, grants, drafts or a different user's list.
+      const restore = samePrincipal && this.previewOnly
+        ? this.previousPreviewCatalog
+        : null;
+      const leaving = samePrincipal && this.previewOnly && this.catalog.length
+        ? { workspaceIdHex: this.workspaceIdHex, items: this.catalog }
+        : null;
+      this.resetOwner();
+      if (restore?.workspaceIdHex === context.workspaceIdHex) {
+        this.catalog = restore.items;
+      } else {
+        this.previousPreviewCatalog = leaving ?? restore;
+      }
+      this.workspaceName = this.locale === "en-US" ? "Main Workspace" : "主工作区";
+    }
     this.workspaceIdHex = context.workspaceIdHex;
     if (context.workspaceName !== undefined) {
       this.workspaceName = context.workspaceName;
@@ -718,11 +769,16 @@ export class OmnibarPaletteController {
     readonly sessionGeneration?: number;
     readonly z4ModalActive: boolean;
   }): void {
+    const changedSession =
+      (state.sessionState === "CLOSED" && this.sessionState !== "CLOSED") ||
+      (state.sessionState === "ACTIVE" && this.sessionState === "ACTIVE" &&
+        state.sessionGeneration !== undefined && state.sessionGeneration !== this.sessionGeneration);
     this.sessionState = state.sessionState;
     if (state.sessionGeneration !== undefined) {
       this.sessionGeneration = state.sessionGeneration;
     }
     this.z4ModalActive = state.z4ModalActive;
+    if (changedSession) this.resetOwner();
 
     if (state.z4ModalActive || state.sessionState !== "ACTIVE") {
       if (this.open) {
@@ -899,7 +955,22 @@ export class OmnibarPaletteController {
     return this.getSnapshot();
   }
 
-  public clearDraft(): OmnibarPaletteSnapshot {
+  private resetOwner(): void {
+    this.ownerRevision += 1;
+    this.open = false;
+    this.lastOpenSource = null;
+    this.lastCloseReason = null;
+    this.lastSubmittedProposal = null;
+    this.catalog = [];
+    this.previousPreviewCatalog = null;
+    this.keyPoolStatus = null;
+    this.currentBudgetUsageUnits = 18;
+    this.effectiveBudgetCapUnits = 100;
+    this.discardDraft();
+    this.voiceController.resetForNewContext();
+  }
+
+  private discardDraft(): void {
     this.draftUtterance = "";
     this.attachments = [];
     this.explicitDependency = undefined;
@@ -911,6 +982,10 @@ export class OmnibarPaletteController {
     this.assistRequestSeq += 1;
     this.keyPoolAssist = null;
     this.keyPoolAssistPending = false;
+  }
+
+  public clearDraft(): OmnibarPaletteSnapshot {
+    this.discardDraft();
     this.emitAndRefreshDom();
     return this.getSnapshot();
   }
@@ -925,12 +1000,15 @@ export class OmnibarPaletteController {
     if (!this.probeKeyPoolStatusFn) {
       return this.keyPoolStatus;
     }
+    const revision = this.ownerRevision;
     try {
       const nextStatus = await this.probeKeyPoolStatusFn();
+      if (revision !== this.ownerRevision) return null;
       this.keyPoolStatus = nextStatus;
       this.emitAndRefreshDom();
       return nextStatus;
     } catch {
+      if (revision !== this.ownerRevision) return null;
       const offlineStatus = buildDisconnectedKeyPoolStatus(
         "Local KeyPool status probe failed; deterministic local fallback active",
       );
@@ -1262,10 +1340,36 @@ function renderKeyPoolAssistCardHtml(
   );
 }
 
+function paletteCopy(snapshot: OmnibarPaletteSnapshot): OmnibarCopy {
+  const copy = OMNIBAR_COPY[snapshot.locale];
+  if (!snapshot.previewOnly) return copy;
+  return {
+    ...copy,
+    l2ResourceBarKey: snapshot.locale === "en-US" ? "Example usage and limits" : "示例用量与上限",
+    colCandidateBudget: snapshot.locale === "en-US" ? "Example budget" : "示例额度",
+  };
+}
+
+function submissionControls(snapshot: OmnibarPaletteSnapshot, copy: OmnibarCopy) {
+  const proposal = snapshot.compiledBundle?.proposal;
+  const unresolved = proposal?.unresolvedAmbiguities.length && !proposal.selectedCandidateId;
+  const missingTarget = snapshot.compiledBundle?.typedIntent.resolvedApplication === null;
+  const preview = snapshot.previewOnly || (missingTarget && !unresolved);
+  return {
+    disabled: preview || !proposal?.canSubmit || snapshot.bindingError !== null,
+    label: preview ? copy.previewOnlyLabel
+      : unresolved ? copy.submitClarifyBlockedLabel
+      : proposal?.requiresZ4Consent ? copy.submitSecurityLabel : copy.submitReadyLabel,
+    status: !preview || !snapshot.draftUtterance.trim() ? null
+      : snapshot.previewOnly ? copy.previewOnlyStatus : copy.missingTargetStatus,
+    hint: preview ? copy.previewShortcutHint : copy.footerShortcutHint,
+  };
+}
+
 export function renderOmnibarPaletteHtml(
   snapshot: OmnibarPaletteSnapshot,
 ): string {
-  const copy = OMNIBAR_COPY[snapshot.locale];
+  const copy = paletteCopy(snapshot);
   if (!snapshot.open) {
     return (
       `<div class="nlos-omnibar-scrim" data-nlos-omnibar-open="false" ` +
@@ -1286,16 +1390,7 @@ export function renderOmnibarPaletteHtml(
   const proposal = snapshot.compiledBundle?.proposal ?? null;
   const typedIntent = snapshot.compiledBundle?.typedIntent ?? null;
 
-  const submitBlockedByAmbiguity =
-    proposal !== null && !proposal.canSubmit;
-  const submitDisabled =
-    proposal === null || snapshot.bindingError !== null || submitBlockedByAmbiguity;
-
-  const submitLabel = submitBlockedByAmbiguity
-    ? copy.submitClarifyBlockedLabel
-    : proposal?.requiresZ4Consent
-      ? copy.submitSecurityLabel
-      : copy.submitReadyLabel;
+  const submit = submissionControls(snapshot, copy);
 
   const voiceActive =
     snapshot.voice.phase === "Capturing" ||
@@ -1452,15 +1547,18 @@ export function renderOmnibarPaletteHtml(
     (snapshot.draftUtterance.length > 0 || snapshot.attachments.length > 0
       ? `<button type="button" class="nlos-omnibar-action-btn" data-omnibar-action="clear-draft">${escapeHtml(copy.clearDraftLabel)}</button>`
       : "") +
-    `<button type="button" class="nlos-omnibar-submit-btn" data-omnibar-action="submit"${submitDisabled ? " disabled" : ""}>` +
-    `${escapeHtml(submitLabel)}</button>` +
+    `<button type="button" class="nlos-omnibar-submit-btn" data-omnibar-action="submit"${submit.disabled ? " disabled" : ""}>` +
+    `${escapeHtml(submit.label)}</button>` +
     `</div>` +
+    (submit.status
+      ? `<div class="nlos-omnibar-submit-status" role="status">${escapeHtml(submit.status)}</div>`
+      : "") +
     voiceBarHtml +
     keyPoolBarHtml +
     chipsHtml +
     previewHtml +
     `<footer class="nlos-omnibar-footer">` +
-    `<span>${escapeHtml(copy.footerShortcutHint)}</span>` +
+    `<span>${escapeHtml(submit.hint)}</span>` +
     `<span>${escapeHtml(copy.footerDraftSavedHint)}</span>` +
     `</footer>` +
     `</section>` +
@@ -1676,7 +1774,7 @@ export function createOmnibarPaletteElement(
   options?: { doc?: Document },
 ): HTMLElement {
   const doc = options?.doc ?? document;
-  const copy = OMNIBAR_COPY[snapshot.locale];
+  const copy = paletteCopy(snapshot);
 
   const scrim = doc.createElement("div");
   scrim.className = "nlos-omnibar-scrim";
@@ -1724,7 +1822,12 @@ export function createOmnibarPaletteElement(
   inputEl.value = snapshot.draftUtterance;
   inputEl.placeholder = copy.inputPlaceholder;
   inputEl.setAttribute("aria-label", copy.dialogAriaLabel);
-  inputEl.addEventListener("input", () => {
+  // Replacing the input mid-composition would discard an unfinished IME phrase.
+  inputEl.addEventListener("input", (event) => {
+    if ((event as InputEvent).isComposing) return;
+    callbacks?.onInputUtterance?.(inputEl.value);
+  });
+  inputEl.addEventListener("compositionend", () => {
     callbacks?.onInputUtterance?.(inputEl.value);
   });
   inputRow.appendChild(inputEl);
@@ -1779,30 +1882,29 @@ export function createOmnibarPaletteElement(
 
   const proposal = snapshot.compiledBundle?.proposal ?? null;
   const typedIntent = snapshot.compiledBundle?.typedIntent ?? null;
-  const submitBlockedByAmbiguity = proposal !== null && !proposal.canSubmit;
-  const submitDisabled =
-    proposal === null ||
-    snapshot.bindingError !== null ||
-    submitBlockedByAmbiguity;
+  const submit = submissionControls(snapshot, copy);
 
   const submitBtn = doc.createElement("button");
   submitBtn.type = "button";
   submitBtn.className = "nlos-omnibar-submit-btn";
   submitBtn.setAttribute("data-omnibar-action", "submit");
-  submitBtn.disabled = submitDisabled;
-  if (submitDisabled) {
+  submitBtn.disabled = submit.disabled;
+  if (submit.disabled) {
     submitBtn.setAttribute("disabled", "");
   }
-  submitBtn.textContent = submitBlockedByAmbiguity
-    ? copy.submitClarifyBlockedLabel
-    : proposal?.requiresZ4Consent
-      ? copy.submitSecurityLabel
-      : copy.submitReadyLabel;
+  submitBtn.textContent = submit.label;
   submitBtn.addEventListener("click", () => {
-    callbacks?.onSubmit?.();
+    if (!submit.disabled) callbacks?.onSubmit?.();
   });
   inputRow.appendChild(submitBtn);
   dialog.appendChild(inputRow);
+  if (submit.status) {
+    const status = doc.createElement("div");
+    status.className = "nlos-omnibar-submit-status";
+    status.setAttribute("role", "status");
+    status.textContent = submit.status;
+    dialog.appendChild(status);
+  }
 
   if (snapshot.voice.phase !== "Idle" || snapshot.voice.lastSeveranceReason !== null) {
     const voiceBar = doc.createElement("div");
@@ -2053,7 +2155,7 @@ export function createOmnibarPaletteElement(
   const footer = doc.createElement("footer");
   footer.className = "nlos-omnibar-footer";
   const hintLeft = doc.createElement("span");
-  hintLeft.textContent = copy.footerShortcutHint;
+  hintLeft.textContent = submit.hint;
   const hintRight = doc.createElement("span");
   hintRight.textContent = copy.footerDraftSavedHint;
   footer.appendChild(hintLeft);
@@ -2072,7 +2174,7 @@ export interface CompositorOmnibarBinding {
 export function bindOmnibarToCompositor(
   compositor: WorkstationCompositor,
   existingController?: OmnibarPaletteController,
-  options?: { doc?: Document },
+  options?: Pick<OmnibarPaletteControllerOptions, "doc" | "probeKeyPoolStatus" | "requestKeyPoolAssist">,
 ): CompositorOmnibarBinding {
   const initialSnap = compositor.getSnapshot();
   const activeWs = initialSnap.workspaces.find(
@@ -2082,6 +2184,10 @@ export function bindOmnibarToCompositor(
   const controller =
     existingController ??
     createOmnibarPaletteController({
+      // The desktop host can preview proposals, but cannot admit tasks or bind consent.
+      previewOnly: true,
+      probeKeyPoolStatus: options?.probeKeyPoolStatus,
+      requestKeyPoolAssist: options?.requestKeyPoolAssist,
       initialLocale: initialSnap.locale,
       initialDisclosure: initialSnap.disclosure,
       initialSessionState: initialSnap.sessionState,
@@ -2106,6 +2212,7 @@ export function bindOmnibarToCompositor(
     });
 
   let syncing = false;
+  let draftInput: HTMLInputElement | null = null;
 
   const pushPaletteElement = (): void => {
     if (!options?.doc && typeof document === "undefined") {
@@ -2136,6 +2243,18 @@ export function bindOmnibarToCompositor(
       { doc: options?.doc },
     );
     compositor.setCommandPaletteElement(el);
+    // The compositor remounts the palette on every draft update. Restore only
+    // the active editor, without pulling focus out of a different control.
+    const previous = draftInput;
+    draftInput = el.querySelector?.<HTMLInputElement>(".nlos-omnibar-input") ?? null;
+    if (draftInput?.isConnected) {
+      const doc = draftInput.ownerDocument;
+      if (!previous || doc.activeElement === doc.body || doc.activeElement === previous) {
+        draftInput.focus({ preventScroll: true });
+        const start = previous?.selectionStart ?? draftInput.value.length;
+        draftInput.setSelectionRange(start, previous?.selectionEnd ?? start);
+      }
+    }
   };
 
   const unsubCompositor = compositor.subscribe((compSnap) => {
@@ -2144,8 +2263,7 @@ export function bindOmnibarToCompositor(
     }
     syncing = true;
     try {
-      controller.setLocale(compSnap.locale);
-      controller.setDisclosure(compSnap.disclosure);
+      const previousOwner = controller.contextRevision;
       const ws = compSnap.workspaces.find(
         (w) => w.workspaceIdHex === compSnap.activeWorkspaceIdHex,
       );
@@ -2159,6 +2277,15 @@ export function bindOmnibarToCompositor(
         sessionGeneration: compSnap.sessionGeneration,
         z4ModalActive: compSnap.z4Active,
       });
+      controller.setLocale(compSnap.locale);
+      controller.setDisclosure(compSnap.disclosure);
+      if (controller.contextRevision !== previousOwner) {
+        compositor.setInstalledApplications([]);
+      }
+      if (controller.contextRevision !== previousOwner ||
+          compSnap.z4Active || compSnap.sessionState !== "ACTIVE") {
+        compositor.setHardwareCapture(controller.getSnapshot().voice.taskbarIndicator);
+      }
       if (compSnap.commandPaletteOpen && !controller.getSnapshot().open) {
         controller.openPalette("taskbar-trigger");
       } else if (!compSnap.commandPaletteOpen && controller.getSnapshot().open) {

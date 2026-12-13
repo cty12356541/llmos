@@ -87,9 +87,41 @@ pub struct SessionConfig {
 
 /// Tauri 管理态:持有一份会话配置、可选的桌面只读组合 inspector 面及 Stage D 合成工作站壳。
 pub struct AppState {
-    config: Mutex<SessionConfig>,
+    config: Mutex<Arc<SessionConfig>>,
     desktop_surface: Option<Arc<InMemoryDesktopControlSurface>>,
     host_shell: Mutex<WorkstationHostShell>,
+}
+
+// Retain the exact connection allocation while opening a local authority.
+// Each replacement creates a new Arc, including A → B → A and changes to
+// the endpoints or keys for the same user. Comparing values would miss ABA.
+struct ShellSnapshot {
+    config: Arc<SessionConfig>,
+    generation: u64,
+    state: crate::session::DesktopSessionState,
+    workspace: Option<([u8; 16], u64)>,
+}
+
+impl ShellSnapshot {
+    fn capture(config: Arc<SessionConfig>, shell: &WorkstationHostShell) -> Self {
+        Self {
+            config,
+            generation: shell.session.session_generation(),
+            state: shell.session.state(),
+            workspace: shell
+                .session
+                .active_workspace()
+                .ok()
+                .map(|ws| (ws.workspace_id, ws.revision)),
+        }
+    }
+
+    fn is_current(&self, current: &Self) -> bool {
+        Arc::ptr_eq(&self.config, &current.config)
+            && self.generation == current.generation
+            && self.state == current.state
+            && self.workspace == current.workspace
+    }
 }
 
 impl AppState {
@@ -112,37 +144,31 @@ impl AppState {
         } else {
             ConfigSourceDto::Unset
         };
-        Self {
-            config: Mutex::new(SessionConfig {
-                socket_path: env(ENV_SOCKET),
-                principal_hex: env(ENV_PRINCIPAL),
-                key_file: env(ENV_KEY_FILE),
-                cli_socket: env(ENV_CLI_SOCKET),
-                cli_path: env(ENV_CLI),
-                resource_root: env(ENV_RESOURCE_ROOT),
-                application_root: env(ENV_APPLICATION_ROOT),
-                source,
-            }),
-            desktop_surface: None,
-            host_shell: Mutex::new(WorkstationHostShell::new_default_workstation()),
-        }
+        Self::from_session(SessionConfig {
+            socket_path: env(ENV_SOCKET),
+            principal_hex: env(ENV_PRINCIPAL),
+            key_file: env(ENV_KEY_FILE),
+            cli_socket: env(ENV_CLI_SOCKET),
+            cli_path: env(ENV_CLI),
+            resource_root: env(ENV_RESOURCE_ROOT),
+            application_root: env(ENV_APPLICATION_ROOT),
+            source,
+        })
     }
 
-    /// 供集成测试显式注入会话配置(无环境变量竞态)。
+    /// A configured principal scopes local presentation only. Every control
+    /// request still authenticates independently against the daemon.
     #[must_use]
     pub fn from_session(config: SessionConfig) -> Self {
-        Self {
-            config: Mutex::new(config),
-            desktop_surface: None,
-            host_shell: Mutex::new(WorkstationHostShell::new_default_workstation()),
-        }
+        let shell = WorkstationHostShell::for_configured_principal(configured_principal(&config));
+        Self::with_host_shell(config, shell)
     }
 
     /// 供集成测试显式注入会话配置与自定义工作站合成壳状态。
     #[must_use]
     pub fn with_host_shell(config: SessionConfig, host_shell: WorkstationHostShell) -> Self {
         Self {
-            config: Mutex::new(config),
+            config: Mutex::new(Arc::new(config)),
             desktop_surface: None,
             host_shell: Mutex::new(host_shell),
         }
@@ -156,9 +182,8 @@ impl AppState {
         desktop_surface: Arc<InMemoryDesktopControlSurface>,
     ) -> Self {
         Self {
-            config: Mutex::new(config),
             desktop_surface: Some(desktop_surface),
-            host_shell: Mutex::new(WorkstationHostShell::new_default_workstation()),
+            ..Self::from_session(config)
         }
     }
 
@@ -178,19 +203,60 @@ impl AppState {
         op(&mut guard)
     }
 
-    fn snapshot(&self) -> Result<SessionConfig, DesktopError> {
+    fn snapshot(&self) -> Result<Arc<SessionConfig>, DesktopError> {
         self.config
             .lock()
             .map(|guard| guard.clone())
             .map_err(|_| DesktopError::internal("会话配置锁中毒"))
     }
 
-    fn replace(&self, next: SessionConfig) -> Result<(), DesktopError> {
-        self.config
-            .lock()
-            .map(|mut guard| *guard = next)
-            .map_err(|_| DesktopError::internal("会话配置锁中毒"))
+    // Acquire the shell before the configuration everywhere both are needed.
+    // An authority may have been opened outside the shell lock. Do not apply
+    // a result from the old configuration after another user has taken over.
+    fn shell_snapshot(&self) -> Result<ShellSnapshot, DesktopError> {
+        self.with_host_shell_mut(|shell| Ok(ShellSnapshot::capture(self.snapshot()?, shell)))
     }
+
+    fn with_current_shell<R>(
+        &self,
+        expected: &ShellSnapshot,
+        op: impl FnOnce(&mut WorkstationHostShell) -> Result<R, DesktopError>,
+    ) -> Result<R, DesktopError> {
+        self.with_host_shell_mut(|shell| {
+            if !expected.is_current(&ShellSnapshot::capture(self.snapshot()?, shell)) {
+                return Err(DesktopError::config("连接或会话已更改，请重新读取桌面状态"));
+            }
+            op(shell)
+        })
+    }
+
+    fn replace(&self, next: SessionConfig) -> Result<(), DesktopError> {
+        self.with_host_shell_mut(|shell| {
+            let mut current = self
+                .config
+                .lock()
+                .map_err(|_| DesktopError::internal("会话配置锁中毒"))?;
+            let principal = configured_principal(&next);
+            if configured_principal(&current) != principal {
+                if shell.route.z4_modal_lock
+                    || shell.session.state() != crate::session::DesktopSessionState::Active
+                {
+                    return Err(DesktopError::config(
+                        "请先返回活动桌面并完成当前确认，再切换连接用户",
+                    ));
+                }
+                shell.rebind_configured_principal(principal);
+            }
+            *current = Arc::new(next);
+            Ok(())
+        })
+    }
+}
+
+fn configured_principal(config: &SessionConfig) -> Option<[u8; 16]> {
+    principal_bytes(config.principal_hex.as_deref()?)
+        .ok()
+        .filter(|id| *id != [0; 16])
 }
 
 fn config_dto(config: &SessionConfig) -> ConfigDto {
@@ -530,7 +596,7 @@ async fn dispatch_configured(
 
 #[tauri::command]
 pub fn get_config(state: tauri::State<'_, AppState>) -> Result<ConfigDto, DesktopError> {
-    Ok(config_dto(&state.snapshot()?))
+    Ok(config_dto(state.snapshot()?.as_ref()))
 }
 
 /// 会话级全量替换(null 字段即清空);principal 立即校验,失败 fail-closed。
@@ -571,8 +637,9 @@ pub fn set_config(
         application_root: cleaned(&input.application_root),
         source: ConfigSourceDto::Session,
     };
+    let receipt = config_dto(&next);
     state.replace(next)?;
-    Ok(config_dto(&state.snapshot()?))
+    Ok(receipt)
 }
 
 #[tauri::command]
@@ -2897,9 +2964,9 @@ pub fn compositor_get_snapshot_core(
     state: &AppState,
     include_z4_trusted: Option<bool>,
 ) -> Result<CompositorSnapshotDto, DesktopError> {
-    let config = state.snapshot()?;
-    let maybe_authority = maybe_open_authority_for_shell(&config)?;
-    state.with_host_shell_mut(|shell| {
+    let snapshot = state.shell_snapshot()?;
+    let maybe_authority = maybe_open_authority_for_shell(&snapshot.config)?;
+    state.with_current_shell(&snapshot, |shell| {
         if let Some(ref authority) = maybe_authority {
             shell
                 .sync_generations_from_authority(authority)
@@ -3048,10 +3115,10 @@ pub fn compositor_launch_application_core(
     let rejected_pid = optional_id_bytes(rejected_process_id_hex)?;
     let maybe_app = optional_id_bytes(application_id_hex)?;
     let maybe_inst = optional_id_bytes(installation_id_hex)?;
-    let config = state.snapshot()?;
-    let maybe_authority = maybe_open_authority_for_shell(&config)?;
+    let snapshot = state.shell_snapshot()?;
+    let maybe_authority = maybe_open_authority_for_shell(&snapshot.config)?;
 
-    state.with_host_shell_mut(|shell| {
+    state.with_current_shell(&snapshot, |shell| {
         if let Some(pkg_bytes) = rejected_pkg {
             shell
                 .launcher
@@ -3136,10 +3203,10 @@ pub fn compositor_window_action_core(
     let window_id = principal_bytes(window_id_hex)?;
     let new_inst =
         optional_id_bytes(new_installation_id_hex)?.map(nlos_types::InstallationId::from_bytes);
-    let config = state.snapshot()?;
-    let maybe_authority = maybe_open_authority_for_shell(&config)?;
+    let snapshot = state.shell_snapshot()?;
+    let maybe_authority = maybe_open_authority_for_shell(&snapshot.config)?;
 
-    state.with_host_shell_mut(|shell| {
+    state.with_current_shell(&snapshot, |shell| {
         if let Some(ref authority) = maybe_authority {
             shell
                 .sync_generations_from_authority(authority)
@@ -3245,9 +3312,9 @@ pub fn compositor_route_input_core(
     input: &CompositorInputDispatchInput,
 ) -> Result<InputRouteResultDto, DesktopError> {
     let envelope = parse_input_envelope(input)?;
-    let config = state.snapshot()?;
-    let maybe_authority = maybe_open_authority_for_shell(&config)?;
-    state.with_host_shell_mut(|shell| {
+    let snapshot = state.shell_snapshot()?;
+    let maybe_authority = maybe_open_authority_for_shell(&snapshot.config)?;
+    state.with_current_shell(&snapshot, |shell| {
         if let Some(ref authority) = maybe_authority {
             shell
                 .sync_generations_from_authority(authority)
@@ -3270,6 +3337,123 @@ pub async fn compositor_route_input(
 mod tests {
     use super::*;
     use crate::error::ErrorCode;
+
+    fn local_session(byte: &str) -> SessionConfig {
+        SessionConfig {
+            principal_hex: Some(byte.repeat(16)),
+            ..SessionConfig::default()
+        }
+    }
+
+    #[test]
+    fn configured_shell_tracks_changes_without_reusing_a_stale_snapshot() {
+        let first = local_session("cd");
+        let state = AppState::from_session(first.clone());
+        let identity = |shell: &mut WorkstationHostShell| {
+            Ok((
+                shell.session.active_principal_id(),
+                shell.session.session_generation(),
+            ))
+        };
+        let original = state.shell_snapshot().unwrap();
+        let initial = state.with_current_shell(&original, identity).unwrap();
+        assert_eq!(initial.0, [0xcd; 16]);
+        state.replace(local_session("CD")).unwrap();
+        assert_eq!(state.with_host_shell_mut(identity).unwrap(), initial);
+        state.replace(local_session("b4")).unwrap();
+        assert_eq!(
+            state.with_host_shell_mut(identity).unwrap(),
+            ([0xb4; 16], initial.1 + 1)
+        );
+        assert_eq!(
+            state
+                .with_current_shell(&original, identity)
+                .unwrap_err()
+                .code,
+            ErrorCode::Config
+        );
+        assert_eq!(configured_principal(&local_session("00")), None);
+        assert_eq!(configured_principal(&local_session("zz")), None);
+        assert_eq!(configured_principal(&SessionConfig::default()), None);
+    }
+
+    #[test]
+    fn old_authority_cannot_be_applied_after_aba_or_session_transitions() {
+        let first = local_session("cd");
+        let state = AppState::from_session(first.clone());
+        let reject = |snapshot: &ShellSnapshot| {
+            let stale = state.with_current_shell::<()>(snapshot, |_| {
+                panic!("applied an authority to a stale session")
+            });
+            assert_eq!(stale.unwrap_err().code, ErrorCode::Config);
+        };
+        let previous = state.shell_snapshot().unwrap();
+        state.replace(local_session("ae")).unwrap();
+        state.replace(first.clone()).unwrap();
+        reject(&previous);
+
+        let previous = state.shell_snapshot().unwrap();
+        let mut other_endpoint = first.clone();
+        other_endpoint.socket_path = Some("other".to_owned());
+        state.replace(other_endpoint).unwrap();
+        state.replace(first).unwrap();
+        assert_eq!(
+            state.shell_snapshot().unwrap().generation,
+            previous.generation
+        );
+        reject(&previous);
+
+        let transition = |action| {
+            state
+                .with_host_shell_mut(|shell| {
+                    shell.transition_session(action, None, None).unwrap();
+                    Ok(())
+                })
+                .unwrap();
+        };
+        let active = state.shell_snapshot().unwrap();
+        transition("lock");
+        let locked = state.shell_snapshot().unwrap();
+        transition("unlock");
+        reject(&active);
+        reject(&locked);
+        let current = state.shell_snapshot().unwrap();
+        state.with_current_shell(&current, |_| Ok(())).unwrap();
+    }
+
+    #[test]
+    fn a_configuration_switch_cannot_dismiss_a_lock_or_trusted_modal() {
+        let first = local_session("a2");
+        for modal in [true, false] {
+            let state = AppState::from_session(first.clone());
+            state
+                .with_host_shell_mut(|shell| {
+                    if modal {
+                        shell.route.z4_modal_lock = true;
+                    } else {
+                        shell.transition_session("lock", None, None).unwrap();
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(
+                state.replace(local_session("b3")).unwrap_err().code,
+                ErrorCode::Config
+            );
+            assert_eq!(*state.snapshot().unwrap(), first);
+            state
+                .with_host_shell_mut(|shell| {
+                    assert_eq!(shell.session.active_principal_id(), [0xa2; 16]);
+                    assert_eq!(shell.route.z4_modal_lock, modal);
+                    assert_eq!(
+                        shell.session.state() == crate::session::DesktopSessionState::Active,
+                        modal
+                    );
+                    Ok(())
+                })
+                .unwrap();
+        }
+    }
 
     #[test]
     fn principal_hex_rejects_non_hex_shapes() {

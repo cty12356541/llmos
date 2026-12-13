@@ -1,9 +1,6 @@
 import "./style.css";
 
-import {
-  createWorkstationCompositor,
-  type WorkstationTaskRowInput,
-} from "./compositor";
+import type { WorkstationTaskRowInput } from "./compositor";
 import { formatTaskbarClock, type InstalledApplicationEntry } from "./dock";
 import {
   assistIntentWithKeyPool,
@@ -47,13 +44,18 @@ import type {
   TaskSummaryDto,
 } from "./types";
 import { MUTATION_OUTCOME_KINDS } from "./types";
+import {
+  HostWorkstation,
+  configuredPrincipal,
+  initialWorkstation,
+  matchesHostOwner,
+  ownsDesktopLists,
+  sameViewOwner,
+} from "./workstation-identity";
 import { createTrustedUiSuite } from "./trusted-ui";
 import { createWorkstationA11yI18nSuiteController } from "./a11y";
 import type { WorkstationStatusState } from "./ui";
-import {
-  bindOmnibarToCompositor,
-  createOmnibarPaletteController,
-} from "./views/omnibar";
+import { bindOmnibarToCompositor } from "./views/omnibar";
 import { createSystemControlCenterController } from "./views/control-center";
 import { NotificationCenterController } from "./views/notifications";
 import { ClusterPostureController } from "./views/offline-cluster";
@@ -766,7 +768,7 @@ function authorizationFactsCard(config: ConfigDto): HTMLElement {
   const panel = el("section", { className: "card" });
   panel.append(el("h3", { text: "控制面授权事实(本会话可见)" }));
   panel.append(
-    fieldRow("会话 principal(ADR-0011 认证身份)", config.principalHex ?? "(未配置)"),
+    fieldRow("配置主体（每次派发由 ADR-0011 独立认证）", configuredPrincipal(config) ?? "未配置有效主体"),
     fieldRow("资源权威接线(resource_root)", config.resourceRoot ?? "(未配置——成本查询保持未接线形态)"),
   );
   const factsBox = el("div");
@@ -1252,7 +1254,7 @@ function parityWriteCard(): HTMLElement {
   return panel;
 }
 
-function configView(initial: ConfigDto): HTMLElement {
+function configView(initial: ConfigDto, onSaved: (saved: ConfigDto) => void): HTMLElement {
   const panel = el("section", { className: "card" });
   panel.append(el("h3", { text: "连接配置(会话级;来自环境变量可覆盖)" }));
   panel.append(
@@ -1288,9 +1290,11 @@ function configView(initial: ConfigDto): HTMLElement {
   // 保存失败只在此处提示:不清空面板,操作者已填的七个输入框原样保留
   // 可改后重试(E-6a:此前 showError 会 replaceChildren 整个面板丢输入)。
   const errorBox = el("div");
+  panel.append(el("p", { className: "muted", text: "更换连接主体后将重新加载桌面，请先保存草稿。" }));
   const save = el("button", { text: "保存会话配置" });
   save.addEventListener("click", () => {
     errorBox.replaceChildren();
+    save.disabled = true;
     setConfig({
       socketPath: socket.input.value.trim() || null,
       principalHex: principal.input.value.trim() || null,
@@ -1302,8 +1306,10 @@ function configView(initial: ConfigDto): HTMLElement {
     })
       .then((saved) => {
         status.textContent = `配置来源:${saved.source}(已保存)`;
+        onSaved(saved);
       })
-      .catch((error: unknown) => showError(errorBox, error));
+      .catch((error: unknown) => showError(errorBox, error))
+      .finally(() => { save.disabled = false; });
   });
   panel.append(
     socket.row,
@@ -1733,6 +1739,7 @@ function storeCatalogView(controller: StoreCatalogController): HTMLElement {
 function buildL3DiagnosticInspectorLayout(
   config: ConfigDto,
   storeCatalogController: StoreCatalogController,
+  onConfigSaved: (saved: ConfigDto) => void,
 ): HTMLElement {
   const layout = el("div", { className: "layout" });
   const sidebar = el("nav", { className: "sidebar" });
@@ -1812,7 +1819,7 @@ function buildL3DiagnosticInspectorLayout(
   const parity = el("div");
   parity.append(parityView(), parityWriteCard());
   register("parity", "一致性自检", parity);
-  register("config", "连接配置", configView(config));
+  register("config", "连接配置", configView(config, onConfigSaved));
   if (sidebar.firstElementChild instanceof HTMLElement) {
     sidebar.firstElementChild.classList.add("active");
   }
@@ -1835,13 +1842,15 @@ async function bootstrap(): Promise<void> {
     backendOnline = false;
   }
 
-  const compositor = createWorkstationCompositor({
+  const host = backendOnline ? await compositorGetSnapshot(false).catch(() => null) : null;
+  const initial = initialWorkstation(config, host);
+  let hostGeneration = initial.initialSessionGeneration;
+  let pendingTransition = Promise.resolve();
+  const compositor = new HostWorkstation({
     viewportWidth: window.innerWidth || 1440,
     viewportHeight: window.innerHeight || 900,
     initialDisclosure: "L1",
-    initialTheme: "graphite-workstation",
-    initialLocale: "zh-CN",
-    initialLayoutMode: "three-pane-workstation",
+    ...initial,
     connectivity: {
       kind: backendOnline ? "local-ready" : "offline-local-ready",
       l3TopologyTag: "LOCAL_SINGLE_NODE",
@@ -1892,18 +1901,20 @@ async function bootstrap(): Promise<void> {
       },
       onSessionTransition: (nextState, generation) => {
         trustedUi.syncSession(nextState, generation);
-        if (!backendOnline) {
-          return;
-        }
-        const transition =
-          nextState === "LOCKED"
-            ? "lock"
-            : nextState === "ACTIVE"
-              ? "unlock"
-              : nextState === "SUSPENDED"
-                ? "suspend"
-                : "close";
-        void compositorSessionTransition(transition).catch(() => undefined);
+        // Local user switches also emit ACTIVE. Only a confirmed activation
+        // may request an unlock or resume from the host.
+        if (nextState === "ACTIVE" || !initial.initialPrincipal) return;
+        const user = compositor.getSnapshot().activePrincipal;
+        if (user.principalIdHex !== initial.initialPrincipal.principalIdHex ||
+            user.dataContainerScopeIdHex !== initial.initialPrincipal.dataContainerScopeIdHex) return;
+        const transition = nextState === "LOCKED" ? "lock" : nextState === "SUSPENDED" ? "suspend" : "close";
+        pendingTransition = pendingTransition
+          .then(() => compositorSessionTransition(transition))
+          .then((reply) => {
+            hostGeneration = reply.sessionState === nextState && matchesHostOwner(config, reply, initialCompSnap)
+              ? reply.sessionGeneration : undefined;
+          })
+          .catch(() => { hostGeneration = undefined; });
       },
       onLayoutModeChanged: (mode) => {
         if (!backendOnline) {
@@ -1916,9 +1927,30 @@ async function bootstrap(): Promise<void> {
         }).catch(() => undefined);
       },
     },
-  });
+  }, initial.initialPrincipal || (host && host.sessionState !== "ACTIVE") ? confirmActivation : undefined);
 
   const initialCompSnap = compositor.getSnapshot();
+  function confirmActivation(from: "LOCKED" | "SUSPENDED"): Promise<boolean> {
+    const confirmed = pendingTransition.then(async () => {
+      const before = compositor.getSnapshot();
+      if (hostGeneration === undefined || before.sessionState !== from ||
+          before.activePrincipal.principalIdHex !== initialCompSnap.activePrincipal.principalIdHex ||
+          before.activePrincipal.dataContainerScopeIdHex !== initialCompSnap.activePrincipal.dataContainerScopeIdHex) return false;
+      const readSession = async (state: string) => {
+        const [connection, live] = await Promise.all([getConfig(), compositorGetSnapshot(false)]);
+        return connection.socketPath === config.socketPath && connection.keyFile === config.keyFile &&
+          live.sessionState === state && live.sessionGeneration === hostGeneration &&
+          matchesHostOwner(connection, live, initialCompSnap);
+      };
+      if (!(await readSession(from))) return false;
+      const reply = await compositorSessionTransition(from === "LOCKED" ? "unlock" : "resume");
+      return reply.sessionState === "ACTIVE" && reply.sessionGeneration === hostGeneration &&
+        matchesHostOwner(config, reply, initialCompSnap) && await readSession("ACTIVE");
+    });
+    pendingTransition = confirmed.then(() => undefined, () => undefined);
+    return confirmed;
+  }
+
   const trustedUi = createTrustedUiSuite({
     initialSessionState: initialCompSnap.sessionState,
     initialSessionGeneration: initialCompSnap.sessionGeneration,
@@ -1926,132 +1958,21 @@ async function bootstrap(): Promise<void> {
     disclosure: initialCompSnap.disclosure,
   });
 
-  const omnibarController = createOmnibarPaletteController({
-    initialLocale: initialCompSnap.locale,
-    initialDisclosure: initialCompSnap.disclosure,
-    initialSessionState: initialCompSnap.sessionState,
-    initialSessionGeneration: initialCompSnap.sessionGeneration,
-    initialZ4ModalActive: initialCompSnap.z4Active,
-    workspaceIdHex: initialCompSnap.activeWorkspaceIdHex,
-    principalIdHex: initialCompSnap.activePrincipal.principalIdHex,
+  const { controller: omnibarController } = bindOmnibarToCompositor(compositor, undefined, {
     probeKeyPoolStatus: () => inspectLlmKeyPoolStatus(),
     requestKeyPoolAssist: (utterance, locale) =>
       assistIntentWithKeyPool({ utterance, locale }),
-    routeVoiceInput: (voiceCheck) => {
-      const res = compositor.routeInput({
-        source: "voice",
-        targetPlane: "Z3",
-        fromUntrustedSurface: voiceCheck.fromUntrustedSurface,
-        nowMonoMs: voiceCheck.nowMonoMs,
-      });
-      return {
-        accepted: res.accepted,
-        rejectionCode: res.rejectionCode,
-      };
-    },
-    onSubmitProposal: (submitted) => {
-      if (submitted.handoffTarget === "Z4_TRUSTED_CONSENT") {
-        const nowMono = performance.now();
-        const resolvedApp = submitted.typedIntent.resolvedApplication;
-        const appIdHex = resolvedApp?.applicationIdHex ?? "11".repeat(16);
-        const installIdHex = resolvedApp?.installationIdHex ?? "22".repeat(16);
-        const revClass =
-          submitted.proposal.undoClass === "IRREVERSIBLE"
-            ? "IRREVERSIBLE"
-            : submitted.proposal.undoClass === "COMPENSATABLE"
-              ? "COMPENSATABLE_ROLLBACK"
-              : "LOSSLESS_UNDO";
-        const challenge = trustedUi.z4Dialog.openChallenge(
-          { kind: "tcb_trusted_broker" },
-          {
-            requestingApp: {
-              displayName: submitted.proposal.targetApplicationLabel,
-              publisherName: "NLOS Workstation Verified",
-              signatureVerified: true,
-              applicationIdHex: appIdHex,
-              installationIdHex: installIdHex,
-              principalIdHex: submitted.typedIntent.principalIdHex,
-              installationGeneration: resolvedApp?.generation ?? 1,
-              manifestDigestHex: submitted.proposal.proposalDigestHex,
-            },
-            actionScope: {
-              plainSummary: {
-                "zh-CN": submitted.proposal.affectedScopeLabel,
-                "en-US": submitted.proposal.affectedScopeLabel,
-              },
-              capabilityRights: [submitted.typedIntent.intentKind],
-              controlScope: submitted.typedIntent.controlScope,
-              planDigestHex: submitted.proposal.proposalDigestHex,
-            },
-            resourceCeiling: {
-              plainCeiling: {
-                "zh-CN": submitted.proposal.resourceCeilingLabel,
-                "en-US": submitted.proposal.resourceCeilingLabel,
-              },
-              memoryCeilingMib: 512,
-              tokenBudgetCeiling: submitted.proposal.budgetPreview.requestedCeiling,
-              networkEgressAllowed: false,
-              maxDurationMs: 60_000,
-            },
-            reversibilityAndRisk: {
-              reversibilityClass: revClass,
-              plainConsequence: {
-                "zh-CN": submitted.proposal.compensationNote,
-                "en-US": submitted.proposal.compensationNote,
-              },
-              multiTargetCount: 1,
-            },
-          },
-          nowMono,
-        );
-        compositor.openZ4Modal(
-          {
-            promptId: challenge.challengeIdHex,
-            title: submitted.proposal.targetApplicationLabel,
-            summary: `${submitted.proposal.affectedScopeLabel} · ${submitted.proposal.resourceCeilingLabel}`,
-            statutoryLock:
-              revClass === "IRREVERSIBLE" ? "IRREVERSIBLE_NO_UNDO" : undefined,
-            onConfirm: () => {
-              try {
-                trustedUi.z4Dialog.decide(challenge.challengeIdHex, {
-                  confirm: true,
-                  origin: "trusted_shell",
-                  source: "POINTER",
-                  irreversibleHighContrastAck: revClass === "IRREVERSIBLE",
-                  nowMonoMs: performance.now(),
-                });
-              } catch {
-                // Arming guard or session lock handled by Z4SecurityDialogController.
-              }
-            },
-            onCancel: () => {
-              try {
-                trustedUi.z4Dialog.decide(challenge.challengeIdHex, {
-                  confirm: false,
-                  origin: "trusted_shell",
-                  source: "KEYBOARD",
-                  nowMonoMs: performance.now(),
-                });
-              } catch {
-                // Challenge may already be invalidated by session lock.
-              }
-            },
-          },
-          nowMono,
-        );
-      }
-    },
   });
 
   const taskSpaceController = createTaskSpaceSurfaceController({
-    locale: "zh-CN",
+    locale: initialCompSnap.locale,
   });
   const notificationController = new NotificationCenterController();
   const spotlightController = new SpotlightController();
   const clusterPostureController = new ClusterPostureController();
   const controlCenterController = createSystemControlCenterController();
   const settingsSuiteController = createWorkstationSettingsSuiteController();
-  const a11yI18nSuite = createWorkstationA11yI18nSuiteController("zh-CN", false);
+  const a11yI18nSuite = createWorkstationA11yI18nSuiteController(initialCompSnap.locale, false);
   const storeCatalogController = createStoreCatalogController({
     client: createTauriStoreCatalogClient(),
     initialLocale: initialCompSnap.locale,
@@ -2104,7 +2025,6 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  bindOmnibarToCompositor(compositor, omnibarController);
   bindTaskSpaceToCompositor(
     {
       focusLandmark: () => undefined,
@@ -2132,6 +2052,16 @@ async function bootstrap(): Promise<void> {
   const l3DiagnosticLayout = buildL3DiagnosticInspectorLayout(
     config,
     storeCatalogController,
+    (saved) => {
+      if (configuredPrincipal(saved) !== configuredPrincipal(config) ||
+          (configuredPrincipal(saved) && !initial.initialPrincipal)) {
+        clearLists();
+        window.location.reload();
+        return;
+      }
+      config = saved;
+      refreshLists();
+    },
   );
   compositor.setL3DiagnosticElement(l3DiagnosticLayout);
   compositor.mount(app);
@@ -2159,43 +2089,78 @@ async function bootstrap(): Promise<void> {
     compositor.setClockText(formatTaskbarClock(new Date()));
   }, 30_000);
 
-  if (backendOnline) {
-    void compositorGetSnapshot(false)
-      .then((snap) => {
-        compositor.setLayoutMode(snap.layoutMode);
-      })
-      .catch(() => undefined);
+  // The same user can leave and return while a request is pending. Invalidate
+  // before clearing, since the setters synchronously notify our subscribers.
+  let sequence = 0;
+  let observed = initialCompSnap;
+  function clearLists(): void {
+    sequence += 1;
+    compositor.setTasks([]);
+    compositor.setInstalledApplications([]);
+    omnibarController.setCatalog([]);
+  }
 
-    void listInstalledApplications(null)
-      .then((receipt) => {
-        if (receipt.outcome.kind === "installed_applications_listed") {
-          const mapped = receipt.outcome.applications.map(mapInstalledApplicationSummary);
-          compositor.setInstalledApplications(mapped);
-          omnibarController.setCatalog(
-            mapped.map((entry) => ({
+  function refreshLists(): void {
+    clearLists();
+    const view = compositor.getSnapshot();
+    if (!initial.initialPrincipal || view.sessionState !== "ACTIVE" ||
+        !sameViewOwner(view, initialCompSnap)) return;
+    const request = sequence;
+    const current = () => request === sequence;
+    const readOwner = async () => {
+      const [connection, shell] = await Promise.all([getConfig(), compositorGetSnapshot(false)]);
+      if (connection.socketPath !== config.socketPath || connection.keyFile !== config.keyFile ||
+          shell.sessionGeneration !== hostGeneration || !ownsDesktopLists(connection, shell, view)) return null;
+      return shell.sessionGeneration;
+    };
+
+    void pendingTransition.then(async () => {
+      if (!current()) return;
+      const generation = await readOwner();
+      if (!current() || generation === null) return;
+      void pollDesktopWatermarkEvents(0).catch(() => undefined);
+      // Authenticated control receipts do not carry the UI ownership context.
+      // Re-check the live connection and host on each independent reply.
+      const stillOwned = async () => {
+        if (!current()) return false;
+        const owner = await readOwner().catch(() => null);
+        if (owner !== generation && current()) clearLists();
+        return owner === generation;
+      };
+      void listInstalledApplications(null).then(async ({ outcome }) => {
+        if (outcome.kind !== "installed_applications_listed" || !(await stillOwned()) || !current()) return;
+        const mapped = outcome.applications.map(mapInstalledApplicationSummary);
+        compositor.setInstalledApplications(mapped);
+        if (!current()) return;
+        omnibarController.setCatalog(
+          mapped
+            .filter((_, index) => outcome.applications[index].status === 1)
+            .map((entry) => ({
               applicationIdHex: entry.applicationIdHex,
               installationIdHex: entry.installationIdHex,
               packageIdHex: entry.packageIdHex,
               currentGeneration: entry.installationGeneration,
               displayName: entry.displayName,
             })),
-          );
-        }
-      })
-      .catch(() => undefined);
+        );
+      }).catch(() => undefined);
+      void listTasks(null).then(async ({ outcome }) => {
+        if (outcome.kind !== "tasks_listed" || !(await stillOwned()) || !current()) return;
+        compositor.setTasks(outcome.tasks.map(mapTaskSummaryToWorkstationRow));
+      }).catch(() => undefined);
+    }).catch(() => undefined);
+  }
 
-    void listTasks(null)
-      .then((receipt) => {
-        if (receipt.outcome.kind === "tasks_listed") {
-          compositor.setTasks(
-            receipt.outcome.tasks.map(mapTaskSummaryToWorkstationRow),
-          );
-        }
-      })
-      .catch(() => undefined);
+  if (backendOnline) {
+    compositor.subscribe((snap) => {
+      if (observed.sessionState === snap.sessionState &&
+          observed.sessionGeneration === snap.sessionGeneration && sameViewOwner(observed, snap)) return;
+      observed = snap;
+      refreshLists();
+    });
+    refreshLists();
 
     void omnibarController.refreshKeyPoolStatus();
-    void pollDesktopWatermarkEvents(0).catch(() => undefined);
     void storeCatalogController.refresh().catch(() => undefined);
   }
 }

@@ -423,7 +423,7 @@ flowchart LR
 | ROAD-B-004 | [同库窗口复验](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)批准与实占均为 1、1、2。取消、恢复、竞争和小计划轮转通过 | DEL-CAP 实测整轮尾延迟，另查非调度器入口 |
 | ROAD-A-003 | [无模型测试 §6](../evidence/stage-e/e-eco-001-road-a003-pure-code-no-model-20261122.md)改用 14 项固定环境标记，消除继承代理造成的假失败。继承、代理、空环境三轮各过 2 项 | 保留强杀恢复和孙进程零泄漏拒绝测试 |
 | DEL-SDK | [Python wheel](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md)已在 3.12 和 3.13 以公开客户端完成本机通道写入、重放与重连 | 独立机器、发行包和其他服务分项验收，SDK-3 保持部分通过 |
-| ROAD-D-001 | 组件测试未覆盖命令面板提交、实际派发和同一任务回执的连续路径 | DEL-UX 核实安装身份，贯通直接后台与需确认两条路径 |
+| ROAD-D-001 | [两条路径的入口复验](../evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md)确认未创建新任务。界面限定预览，按会话保护目录和草稿 | 接通安装、授权、任务准入和执行回执，再由非开发者验证 |
 
 评审提交时共 169 条声明、225 份证据、17 项风险，H8 为零。后续新增记录见[实时索引](./evidence-index.yaml)。集成分支的八通道记录单独比较，未计入主线证据。
 
