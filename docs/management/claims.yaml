@@ -3227,6 +3227,7 @@
     - tools/verify_stage_e_ledger_coverage.py
   test_refs:
     - scripts/verify_ecosystem_isolated.py
+    - tests/conformance/schema/test_stage_e_ledger_and_roade001_gate.py
     - tests/stage_e_road_e001_upgrade_gate
     - tools/verify_stage_e_ledger_coverage.py
   evidence_refs:

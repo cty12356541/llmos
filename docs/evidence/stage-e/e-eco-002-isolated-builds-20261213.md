@@ -53,3 +53,28 @@ python3 -B scripts/run_road_e001_upgrade_matrix.py --json
 [应用输入与输出格式](../../../examples/ecosystem-apps/README.md) · [驱动与宿主边界](../../../examples/ecosystem-drivers/README.md) · [跨平台作业](../../../.github/workflows/rust-cross-platform.yml)
 
 **下一次验收**由另一位操作者在没有源码的机器上安装签名程序，冻结后提供新数据，核对升级前后的启动入口、报告、用户修订和回执。当前证据不支持签署长期兼容或阶段退出。
+
+## 05　首轮 CI 失败与脚本发现回归
+
+2026-12-13 · `D13-CI-MODULE` · [主线首轮检查](https://github.com/cty12356541/llmos/actions/runs/49067758083) · `a54a6c93f`
+
+三个平台的协议测试均因 `ModuleNotFoundError: No module named 'verify_ecosystem_isolated'` 退出 1。独立运行升级脚本时，Python 能找到脚本目录。[协议测试](../../../tests/conformance/schema/test_stage_e_ledger_and_roade001_gate.py)用文件路径和别名加载时，脚本所在目录并不自动进入模块搜索路径。前述单项复验漏掉了这个入口。三个系统后续独立运行的 SDK、升级门与树外构建均通过。该轮工作区测试被跳过，完整 CI 仍判为失败。
+
+[升级脚本](../../../scripts/run_road_e001_upgrade_matrix.py)改为相对自身文件定位并加载同目录的验证器。回归测试以普通别名和带点别名加载，核对同一个验证器来源及 `sys.path` 未变。若同目录文件丢失或内部依赖损坏，保留原始异常。无关目录中存在同名模块也不能替代它。
+
+从真正的 Git 检出目录重跑下面的命令。单纯的源码归档缺少 `git check-attr` 所需的仓库信息。
+
+```bash
+python -m unittest discover -s tests/conformance/schema -p 'test_*.py'
+python -m scripts.run_road_e001_upgrade_matrix --self-test
+python -I scripts/run_road_e001_upgrade_matrix.py --self-test
+```
+
+| 本地核对 | 实际结果 |
+|---|---|
+| macOS，Python 3.13，原检出 | 发现 21 项，含 1 项加载错误，测试模块内用例未能运行 |
+| 修复后，分别用 LF 和自动 CRLF 检出 | 两份检出在仓库内外各通过 25 项。CRLF 为本地模拟 |
+| 脚本、模块、仓库外隔离入口 | 各通过 8 项自测。另从 Rust 源提取 11 个必测名称。逐一标成忽略并补无关通过项，两种换行的 22 次替换都能检出 |
+| 实际升级矩阵与树外构建 | 11 项通过，16 份封存保持不变。加入带图报告后，当前应用 10 项、驱动及工具 31 项在仓库外通过 |
+
+第 03 节保留最初拆分时的数量。后续增加的应用用例见[离线带图报告](./e-data-001-offline-report-20261213.md)。正式跨平台结果以修复提交对应的作业为准。

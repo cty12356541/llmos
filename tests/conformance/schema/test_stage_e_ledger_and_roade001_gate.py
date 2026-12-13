@@ -95,6 +95,16 @@ class StageELedgerV13StandingGateTests(unittest.TestCase):
 class StageERoadE001PreflightAndSelfTestGateTests(unittest.TestCase):
     """Standing CI gate for ROAD-E-001 N-1 sealed baseline integrity and matrix harness self-tests."""
 
+    def test_file_alias_resolves_the_same_sibling_audit(self) -> None:
+        alias = "nlos_ci_external.road_e001"
+        self.addCleanup(sys.modules.pop, alias, None)
+        original_path = sys.path.copy()
+        matrix = _load_module(alias, ROAD_E001_MATRIX_PATH)
+        self.assertEqual(sys.path, original_path)
+        sibling = ROAD_E001_MATRIX_PATH.with_name("verify_ecosystem_isolated.py")
+        for runner in (_ROAD_E001_MATRIX, matrix):
+            self.assertEqual(Path(runner.closure.__code__.co_filename).resolve(), sibling)
+
     def test_road_e001_matrix_self_tests_pass(self) -> None:
         proc = subprocess.run(
             [sys.executable, "-X", "utf8", str(ROAD_E001_MATRIX_PATH), "--self-test"],

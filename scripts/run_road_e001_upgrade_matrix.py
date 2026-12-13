@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
 import shutil
@@ -32,12 +33,24 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
-if __package__:
-    from .verify_ecosystem_isolated import APPS, DRIVERS, closure
-else:
-    from verify_ecosystem_isolated import APPS, DRIVERS, closure
+
+def _load_ecosystem_audit() -> ModuleType:
+    # CI also loads this runner by file under an arbitrary module name.
+    # The dependency gate must come from this checkout in every invocation.
+    path = Path(__file__).resolve().with_name("verify_ecosystem_isolated.py")
+    spec = importlib.util.spec_from_file_location("_road_e001_ecosystem_audit", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load ecosystem audit from {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_audit = _load_ecosystem_audit()
+APPS, DRIVERS, closure = _audit.APPS, _audit.DRIVERS, _audit.closure
 
 GATE_MANIFEST_REL = "tests/stage_e_road_e001_upgrade_gate/Cargo.toml"
 
