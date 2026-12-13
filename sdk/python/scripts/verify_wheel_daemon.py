@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import venv
+import zipfile
 from pathlib import Path
 
 SDK = Path(__file__).resolve().parents[1]
@@ -40,6 +41,52 @@ def isolated_env(work: Path) -> dict[str, str]:
         PIP_CONFIG_FILE=os.devnull,
     )
     return env
+
+
+def verify_wheel_contents(wheel: Path) -> tuple[str, str]:
+    """Check both source trees and hash sorted sha256sum lines, independent of ZIP encoding."""
+    expected = {}
+    for root in (SDK / "nlos_sdk", REPO / "gen/python/nlos"):
+        sources = {
+            path.relative_to(root.parent).as_posix(): path
+            for path in root.rglob("*.py")
+            if path.is_file()
+        }
+        if not sources:
+            raise RuntimeError(f"no Python sources under {root}")
+        expected.update(sources)
+
+    modules = hashlib.sha256()
+    contents = hashlib.sha256()
+    with zipfile.ZipFile(wheel) as archive:
+        names = []
+        for member in archive.infolist():
+            # zipfile normalizes backslashes on Windows and truncates names at NUL.
+            if (
+                "\\" in member.orig_filename
+                or member.filename != member.orig_filename
+                or (member.is_dir() and member.file_size)
+            ):
+                raise RuntimeError(f"invalid wheel member: {member.orig_filename!r}")
+            names.append(member.filename)
+        if len(names) != len(set(names)):
+            raise RuntimeError("duplicate wheel member")
+        for name in sorted(names):
+            if name.endswith("/"):
+                continue
+            data = archive.read(name)
+            line = f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode("utf-8")
+            contents.update(line)
+            if name.lower().endswith(".py"):
+                source = expected.pop(name, None)
+                if source is None:
+                    raise RuntimeError(f"unexpected Python source in wheel: {name}")
+                if data != source.read_bytes():
+                    raise RuntimeError(f"wheel source differs from checkout: {name}")
+                modules.update(line)
+    if expected:
+        raise RuntimeError(f"missing Python sources in wheel: {sorted(expected)}")
+    return modules.hexdigest(), contents.hexdigest()
 
 
 def verify(daemon: Path, wheelhouse: Path, work: Path) -> None:
@@ -87,6 +134,8 @@ def verify(daemon: Path, wheelhouse: Path, work: Path) -> None:
         )
 
     (wheel,) = work.glob("nlos_sdk-*.whl")
+    modules, contents = verify_wheel_contents(wheel)
+    print(f"python_sources_sha256={modules} contents_sha256={contents}", flush=True)
     runtime = work / "runtime"
     venv.create(runtime, with_pip=False, symlinks=os.name != "nt")
     python = runtime / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

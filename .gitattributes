@@ -14,3 +14,8 @@ docs/evidence/stage-e/w82-b-contract-20261116.md text eol=lf
 crates/nlos-schema/src/lib.rs text eol=lf
 crates/nlos-schema/tests/blob_reference_contract.rs text eol=lf
 docs/management/w82-b-design-draft.md text eol=lf
+
+# Keep Python wheel sources and package metadata identical across checkouts.
+sdk/python/nlos_sdk/**/*.py text eol=lf
+sdk/python/README.md text eol=lf
+sdk/python/pyproject.toml text eol=lf

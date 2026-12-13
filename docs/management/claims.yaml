@@ -475,6 +475,7 @@
     - docs/management/language-sdk-support-plan.md
   test_refs:
     - sdk/python/scripts/verify_wheel_daemon.py
+    - sdk/python/tests/test_wheel_contents.py
     - sdk/python/scripts/wheel_daemon_client.py
   evidence_refs:
     - docs/evidence/stage-b/b-sdk-go-001-golden-probe.md
@@ -2493,6 +2494,7 @@
     - crates/nlos-certify/src/gate1_protocol.rs
   test_refs:
     - sdk/python/scripts/verify_wheel_daemon.py
+    - sdk/python/tests/test_wheel_contents.py
     - sdk/python/scripts/wheel_daemon_client.py
     - tests/conformance/schema/test_golden_immutability.py
     - tests/conformance/schema/test_sabi_compat_diff_gate.py

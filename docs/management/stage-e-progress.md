@@ -427,7 +427,7 @@ flowchart LR
 | ROAD-A-003 | [无模型测试 §6](../evidence/stage-e/e-eco-001-road-a003-pure-code-no-model-20261122.md)改用 14 项固定环境标记，消除继承代理造成的假失败。继承、代理、空环境三轮各过 2 项 | 保留强杀恢复和孙进程零泄漏拒绝测试 |
 | DEL-EXT | [首轮清单](./nlos-goal-delivery-plan.md#首轮资源与交接清单)选定 macOS arm64 和 Python 3.13 为内部试验组合 | 2026-12-27 核实独立设备、签名与注册表权限、试点与第二维护者。保留人类验收 |
 | DEL-DIST | [macOS 桌面壳](../evidence/stage-e/e-dist-001-macos-shell-20261213.md)完成 arm64 本地构建，元数据与二进制最低声明均为 11.0，包内脚本一致 | 补齐运行时与身份、实机安装和回滚、签名与公证。最低版本运行与 Intel 另验 |
-| DEL-SDK | [Python wheel](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md)已在独立构建环境固定 7 项依赖，3.12 和 3.13 以公开客户端完成本机通道写入、重放与重连 | 独立机器、发行包和其他服务分项验收，SDK-3 保持部分通过 |
+| DEL-SDK | [Python wheel](../evidence/stage-e/e-sdk-001-installed-channel-20261213.md)固定 7 项构建与消费依赖，逐字节核对 26 个源文件并输出内容摘要。3.12 和 3.13 完成本机通道写入、重放与重连 | 独立机器、发行包和其他服务分项验收，SDK-3 保持部分通过 |
 | ROAD-D-001 | [两条路径的入口复验](../evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md)确认未创建新任务。界面限定预览，按会话保护目录和草稿 | 接通安装、授权、任务准入和执行回执，再由非开发者验证 |
 | D-IPC-ENUM | [控制命令](../evidence/stage-d/d-ipc-002-command-ownership-20261213.md)在同一进程内支持原用户断线后查询和同号核对 | 模拟宿主下桌面查证 42 项通过。核验真实桌面、重启恢复及淘汰标识限额 |
 | W82-INT | [八通道候选](../evidence/stage-e/reviews/w82-r5-20261213.md)在规划基线的合成树上通过本机回环。与后续主线预演有冲突。七组吞吐数据中三组改变判定 | 保留原门槛，补子进程撤销、工具取消与唤醒和真实消费者，再验实际合流树 |
