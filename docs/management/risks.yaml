@@ -155,7 +155,7 @@
   description: "单人关键知识和维护依赖：关键子系统知识集中于单一实现者（全部 W27–W33 收官车道由单人控制器串行集成）"
   mitigation: "缓解为登记态而非闭环：知识外化载体已全库化——224 份证据文件逐车道留痕（stage-b 149 + stage-c 32 + stage-d 13 + stage-e 30）、ADR-0001..0027 + ADR-0028（PROPOSED）、机器台账 ledger-schema v1.3（169 claims / 17 risks / 224 evidence-index + lint_claims.py 44/44 与 verify_stage_e_ledger_coverage.py 13/13 单测机械门）、DEL-BASE 审计与 DEL-RES 约束画像（含 W82-R4-IND 四路独立加固留痕）、stage-b/c/d/e 全波次编排与增量日志、未知风险清单与维护者记忆恢复手册；第二名人类维护者实际接入前维持 open"
   evidence_refs: []
-  review_point: "W34-D 与 W76 维护者批复已确认单人维护登记态并推进阶段 E；第二维护者接入或每四个周期复审知识分布清单"
+  review_point: "W34-D 与 W76 维护者批复已确认单人维护登记态并推进阶段 E；第二维护者接入或每四个周期复审知识分布清单。按 nlos-goal-delivery-plan.md 首轮资源与交接清单，于 2026-12-27 复查独立重建、报告恢复与升级回滚的接手安排"
 
 - id: RISK-B-09
   category: third-party-supply-chain

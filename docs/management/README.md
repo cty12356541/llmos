@@ -4,7 +4,7 @@
 >
 > 本文件管理“如何把目标持续变成可验证系统”，不改变 [v0.5 架构规范](../design/06-架构设计总纲-v0.5.md)。
 >
-> 从[总交付计划的 24 个月安排](./nlos-goal-delivery-plan.md#24-个月滚动安排)选择方向，从[首个双周](./nlos-goal-delivery-plan.md#首个双周)开始执行，按[滚动决策与交接](./nlos-goal-delivery-plan.md#滚动决策与交接)复盘。
+> 从[总交付计划的 24 个月安排](./nlos-goal-delivery-plan.md#24-个月滚动安排)选择方向，从[首个双周](./nlos-goal-delivery-plan.md#首个双周)开始执行，用[资源与交接清单](./nlos-goal-delivery-plan.md#首轮资源与交接清单)核对设备与权限，按[滚动决策与交接](./nlos-goal-delivery-plan.md#滚动决策与交接)复盘。
 
 ## 1. 管理原则
 

@@ -14,6 +14,7 @@
 
 下文单人维护风险引用的 224 份证据为 2026-11-22 基线。本次主线评审入账后共 225 份，阶段 E 占 31 份。实时数量见[证据索引](./evidence-index.yaml)。
 
+- `RISK-B-08` / DEL-EXT 仍为 P1 开放。[交接清单](./nlos-goal-delivery-plan.md#首轮资源与交接清单)要求第二位人类维护者独立重建、恢复报告并演练升级失败回滚。2026-12-27 复查接手和权限安排。
 - `RISK-B-07` / DEL-CAP [同库调度回归](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)已通过。有界选择已通过 10K 受测负载的两序对照。原始请求接口未增加窗口，重启时轮转游标会重置。继续核验其他入口和跨库调度。
 - `RISK-B-06` / DEL-DIST [arm64 桌面壳](../evidence/stage-e/e-dist-001-macos-shell-20261213.md)已对齐 macOS 最低版本声明并验包。发行签名、公证与独立设备安装仍未验证。
 - `RISK-B-06` / DEL-UX 已确认[命令面板限于预览](../evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md)。接入任务创建后，须以同一任务标识核对授权、实际执行和业务回执。[控制命令回执](../evidence/stage-d/d-ipc-002-command-ownership-20261213.md)已验证进程内重连与桌面模拟的原号查证。未决记录只保留在本页内存，淘汰标识增长、真实桌面和重启恢复仍待解决。
