@@ -144,7 +144,7 @@ impl Library {
             grant.check()?;
             witness::initialize(root)?;
         } else {
-            witness::verify(root, &store)?;
+            witness::verify(root, &store, grant)?;
         }
         Ok(Self {
             store,
@@ -154,10 +154,11 @@ impl Library {
         })
     }
 
-    pub fn serialized<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    pub fn serialized<T>(&self, grant: &impl Grant, f: impl FnOnce() -> Result<T>) -> Result<T> {
         let _lock = guard::lock(&self.root)?;
+        grant.check()?;
         guard::confirm(&self.root, Some(&self.database))?;
-        witness::verify(&self.root, &self.store)?;
+        witness::verify(&self.root, &self.store, grant)?;
         f()
     }
 
@@ -289,9 +290,16 @@ impl Library {
             created_at_ms: now()?,
             provenance: cmd.binding()?,
         }) {
-            Ok(PutRevisionDecision::Committed(row)) => {
-                witness::advance(&self.root, &self.store, row, Kind::Command)
-            }
+            Ok(PutRevisionDecision::Committed(row)) => witness::advance(
+                &self.root,
+                &self.store,
+                row,
+                Kind::Reserve {
+                    report: self.key(REPORT, &cmd.report_id),
+                    revision: cmd.artifact_revision,
+                    digest: hex_bytes(&cmd.execution.output_sha256)?,
+                },
+            ),
             Ok(PutRevisionDecision::Replayed(_)) | Err(ArtifactError::HeadConflict { .. }) => {
                 Err("id_reused")
             }
@@ -513,7 +521,7 @@ impl Library {
             })
             .map_err(storage)?;
         if let PutRevisionDecision::Committed(record) = decision {
-            witness::advance(&self.root, &self.store, record, Kind::Command)?;
+            witness::advance(&self.root, &self.store, record, Kind::Dismiss)?;
         }
         Ok(())
     }

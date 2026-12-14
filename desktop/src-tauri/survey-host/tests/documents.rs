@@ -1034,6 +1034,92 @@ fn witness_keeps_reservations_conflicts_and_dismissals_across_reopen() {
 }
 
 #[test]
+fn witness_confirms_an_interrupted_publication_before_acknowledging_it() {
+    use nlos_artifact::{ArtifactStore, PutRevisionRequest};
+    use nlos_types::ApplicationId;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = root.join("publication-v1");
+    let base = run(root, create(1, "R"));
+    let mut request = edit(2, &base["document"], "已查证的修订");
+    let interrupted = Access {
+        stop_after: Some(1),
+        ..Default::default()
+    };
+    let worker = Worker::default();
+    assert_eq!(
+        call(root, &worker, &interrupted, request.clone()).unwrap_err(),
+        "expired"
+    );
+    let reserved = db_bytes(root);
+    let before = fs::read(&file).unwrap();
+    assert_eq!(run(root, query(2))["state"], "unknown");
+    assert_eq!(fs::read(&file).unwrap(), before);
+
+    // Commit only the ArtifactStore CAS. This leaves the exact durable state
+    // of a successful DB write followed by a failed publication-file update.
+    {
+        let db = ArtifactStore::open(root).unwrap();
+        let app = ApplicationId::from_bytes(8_u128.to_be_bytes());
+        let rows = db
+            .list_owned_artifacts(app, "local-account", None, 16, 42000)
+            .unwrap();
+        let report = rows
+            .iter()
+            .find(|row| row.content_type.contains("document-v1"))
+            .unwrap();
+        let provenance = rows
+            .iter()
+            .filter(|row| row.content_type.contains("command-v1"))
+            .map(|row| {
+                db.inspect_provenance(row.artifact_id, 1)
+                    .unwrap()
+                    .source_triple
+            })
+            .find(|value| value.source_a == 2_u128.to_be_bytes())
+            .unwrap();
+        request["document"] = base["document"].clone();
+        let (bytes, _) = worker
+            .run(Verb::Edit, &serde_json::to_vec(&request).unwrap())
+            .unwrap();
+        db.put_revision(PutRevisionRequest {
+            artifact_id: report.artifact_id,
+            expected_head_revision: 1,
+            bytes: &bytes,
+            created_at_ms: 42000,
+            provenance,
+        })
+        .unwrap();
+    }
+    let worker = Worker::default();
+    let blocked = Access {
+        stop_after: Some(0),
+        ..Default::default()
+    };
+    assert_eq!(
+        call(root, &worker, &blocked, query(2)).unwrap_err(),
+        "expired"
+    );
+    assert_eq!(fs::read(&file).unwrap(), before);
+    let access = Access::default();
+    let saved = call(root, &worker, &access, query(2)).unwrap().response;
+    assert_eq!(saved["state"], "committed");
+    assert_eq!(saved["document"]["report"]["revision"], 7);
+    let confirmed = fs::read(&file).unwrap();
+    assert_ne!(confirmed, before);
+    assert_eq!(
+        call(root, &worker, &access, query(1)).unwrap().response,
+        base
+    );
+    assert_eq!(access.published.load(SeqCst), 1);
+    assert_eq!(worker.calls.load(SeqCst), 0);
+    assert_eq!(fs::read(&file).unwrap(), confirmed);
+    overwrite_db(root, &reserved);
+    witness_refuses(root, query(2));
+    witness_refuses(root, edit(3, &base["document"], "旧基线"));
+}
+
+#[test]
 fn witness_is_rechecked_after_worker_execution_before_any_reservation() {
     struct DuringExecution<'a>(&'a Path, Worker);
     impl Runner for DuringExecution<'_> {

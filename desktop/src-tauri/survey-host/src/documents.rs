@@ -142,7 +142,7 @@ impl<R: Runner, G: Grant> Session<'_, R, G> {
         };
         // Acquire the directory lock before either grant publication, never
         // while holding the grant. The worker and its validation run outside.
-        self.library.serialized(|| {
+        self.library.serialized(self.grant, || {
             self.publish(|| self.library.reserve(&cmd, &output))?;
             self.publish(|| self.library.commit(&cmd, &output))?;
             self.grant.check()?;
@@ -265,13 +265,14 @@ impl<R: Runner, G: Grant> Session<'_, R, G> {
                     note,
                 },
             )?,
-            Request::Query { command_id } => self.library.serialized(|| {
+            Request::Query { command_id } => self.library.serialized(self.grant, || {
                 self.grant.check()?;
                 self.library.query(&command_id, true)
             })?,
             Request::Dismiss { command_id } => {
-                self.library
-                    .serialized(|| self.publish(|| self.library.dismiss(&command_id)))?;
+                self.library.serialized(self.grant, || {
+                    self.publish(|| self.library.dismiss(&command_id))
+                })?;
                 json!({"dismissed":true})
             }
             Request::Open { report_id } => return self.current(&report_id, Verb::Open, None, None),
