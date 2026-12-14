@@ -277,9 +277,7 @@ jobs:
         run: npm test
         working-directory: desktop
 
-      # 前端产物打包面（F2 边界收窄的落地面）: vite 产物哈希指纹与 CSS/JS
-      # 分包可在三平台核对; tauri GUI 安装包打包(bundler)仍按 W44-F2c
-      # 注释维持边界外。
+      # 默认工作站在三平台核对 Vite 产物。独立巡检应用在下方 macOS 作业打包。
       - name: Frontend bundle build (vite)
         run: npx vite build
         working-directory: desktop
@@ -292,6 +290,46 @@ jobs:
 
       - name: Integration tests (dev-fixture)
         run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --features dev-fixture --no-fail-fast
+
+  survey-trial:
+    name: Offline survey install (macOS arm64)
+    if: github.event_name != 'schedule'
+    runs-on: macos-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy,rustfmt
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+          key: survey-trial
+      - name: Populate locked dependencies
+        run: |
+          test "$(uname -m)" = arm64
+          npm --prefix desktop ci --ignore-scripts
+          for workspace in desktop/src-tauri examples/ecosystem-apps; do
+            cargo fetch --locked --target aarch64-apple-darwin --manifest-path "$workspace/Cargo.toml"
+          done
+      # No Developer ID, publishing credentials or upload. Confirmation in the
+      # data-flow test is synthetic. Actual app launches stop before consent.
+      - name: Build two trial ZIPs and verify install, recovery, rollback and restore
+        run: |
+          export CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+          test -x "$CHROME"
+          python -IB desktop/scripts/verify-survey-trial.py --launch \
+            --target-dir desktop/src-tauri/target --output "$RUNNER_TEMP/survey-batches"
 
   scale-probe:
     # GitHub Actions 不支持按 job 声明触发器，用 if 限定：
