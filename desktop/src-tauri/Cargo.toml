@@ -23,6 +23,15 @@ tauri-build = { version = "2", features = [] }
 
 [features]
 default = []
+# The local application registers only survey_request. The workstation
+# keeps its original entry point and command set by default.
+local-survey = [
+    "dep:base64",
+    "dep:hex",
+    "dep:llmos-survey-host",
+    "dep:rustix",
+    "dep:tempfile",
+]
 # 开发夹具:临时目录中装配真实 IdentityAuthority / AuthorityClock /
 # SqliteTaskAuthority,并同时开放 ADR-0011 认证入口与 plain 入口两个
 # Unix socket 服务循环。dev_server 示例与集成测试共享;不进生产二进制语义。
@@ -40,7 +49,12 @@ name = "dev_server"
 required-features = ["dev-fixture"]
 
 [dependencies]
+base64 = { version = "0.22", optional = true }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
+getrandom = "0.3"
+hex = { version = "0.4", optional = true }
+llmos-survey-host = { path = "survey-host", optional = true }
+tempfile = { version = "3", optional = true }
 # W32-F:UI Surface 呈现的本地应用权威直读(ApplicationAuthority inspect 面)。
 nlos-application = { path = "../../crates/nlos-application" }
 nlos-driver-llm-http = { path = "../../crates/nlos-driver-llm-http" }
@@ -65,6 +79,5 @@ nlos-identity = { path = "../../crates/nlos-identity", optional = true }
 nlos-ipc = { path = "../../crates/nlos-ipc", optional = true }
 nlos-task = { path = "../../crates/nlos-task", optional = true }
 
-# Windows 命令 id 的 OS 随机源(BCrypt CSPRNG);Unix 侧沿用 /dev/urandom。
-[target.'cfg(windows)'.dependencies]
-getrandom = "0.3"
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.4", features = ["process"], optional = true }

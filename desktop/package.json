@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:survey": "tauri icon src-tauri/icons/survey.svg --output src-tauri/gen/survey-icons && tsc && vite build --mode survey",
     "test": "tsx --test \"src/**/__tests__/*.test.ts\" \"e2e/__tests__/*.test.ts\"",
     "preview": "vite preview",
     "tauri": "tauri",

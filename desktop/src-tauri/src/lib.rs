@@ -23,12 +23,18 @@ pub mod surfaces;
 pub mod trusted_ui;
 pub mod window_lifecycle;
 
+#[cfg(feature = "local-survey")]
+mod survey;
+#[cfg(feature = "local-survey")]
+pub use survey::run;
+
 /// 开发夹具:在 Unix / Windows + `dev-fixture` feature 下编译(`dev_server` 示例与
 /// 集成测试共享)。Unix 侧绑定临时 Unix socket 并读 `/dev/urandom`;Windows 侧绑定
 /// 本地命名管道(`NamedPipeListenerAdapter`)并经 `getrandom` 读取 OS CSPRNG。
 #[cfg(all(any(unix, windows), feature = "dev-fixture"))]
 pub mod devfixture;
 
+#[cfg(not(feature = "local-survey"))]
 pub fn run() {
     if let Err(error) = tauri::Builder::default()
         .manage(ipc::AppState::from_env())

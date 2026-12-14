@@ -1,4 +1,6 @@
 node_modules/
 dist/
+dist-survey/
 src-tauri/target/
 src-tauri/gen/schemas/
+src-tauri/gen/survey-icons/
