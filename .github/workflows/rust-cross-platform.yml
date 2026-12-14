@@ -338,6 +338,26 @@ jobs:
           python -IB desktop/scripts/package-survey-media.py --batch "$batches/B" \
             --expected-manifest-sha256 "$expected" --output "$RUNNER_TEMP/survey-media"
           (cd "$RUNNER_TEMP/survey-media" && shasum -a 256 -c SHA256SUMS)
+      # Replaying known inputs is a regression test. A field trial still needs
+      # new, independently supplied records after both packages are sealed.
+      - name: Recompute A and B document digests from the installed workers
+        env:
+          CARGO_NET_OFFLINE: "true"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/desktop/src-tauri/target"
+          sample=docs/evidence/stage-e/artifacts/e-data-002-20261214
+          batches="$RUNNER_TEMP/survey-batches"
+          manifest_digest() {
+            python -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifestSha256"])' "$1"
+          }
+          python -IB "$sample/verify.py"
+          python -IB desktop/scripts/check-survey-install.py \
+            --first "$batches/A" "$(manifest_digest "$batches/A.json")" \
+            --second "$batches/B" "$(manifest_digest "$batches/B.json")" \
+            --reports "$sample/A.json" "$sample/B.json" > "$RUNNER_TEMP/report-matrix.json"
+          python -IB "$sample/verify.py" "$RUNNER_TEMP/report-matrix.json"
 
   scale-probe:
     # GitHub Actions 不支持按 job 声明触发器，用 if 限定：

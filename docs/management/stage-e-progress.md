@@ -1,4 +1,6 @@
 # 阶段 E 权威进度单（兼容制度与生态规模化）
+> [2026-12-14 本机巡检交接](#2026-12-14-本机巡检交接) · 已交付 macOS arm64 离线试用介质和操作材料。单机回装、并发修订和另库恢复通过，非开发者独立试用待验。
+>
 > 2026-12-13 [复核与返修](#2026-12-13-主线证据复核) · [四个参考包的独立构建通过](../evidence/stage-e/e-eco-002-isolated-builds-20261213.md)。门禁 1 仍待旧应用实际执行验证。原 W81 结果按历史范围保留。
 >
 > [W82-R5 候选复验](../evidence/stage-e/reviews/w82-r5-20261213.md)已核实 1A、2A、3A、4 的签认记录。八通道尚未合入，下方 11 月 22 日待签项保留作历史快照。阶段 E 正式退出与长期冻结另行决定。
@@ -414,6 +416,18 @@ flowchart LR
 | `RISK-E-05` | `durable-state-loss` | `P1` / `partial` | 第三方包跨版本升级时数据容器迁移半途崩溃导致用户数据损坏，或将不可逆 schema 变更伪报为可自动回滚 | `nlos-migrate` 与 `nlos-certify` 门 3 强制演练健康检查失败原子回滚，并对 `IRREVERSIBLE` 迁移强制预备份 + `Z4` 用户确认（`W78`–`W80` [E-MIGRATE-001](../evidence/stage-e/e-migrate-001-static-checker-and-rollbacks.md)/[E-CERTIFY-001](../evidence/stage-e/e-certify-001-automated-conformance-and-uninstall-gate.md)/[E-SECURITY-001](../evidence/stage-e/e-security-001-h7-supply-chain-and-revocation-adversarial.md) `H7` 及 `W81` [E-ROAD-001](../evidence/stage-e/e-road-001-zero-recompile-host-upgrade-gate.md) `H7` 跨主系统升级故障回滚与伪报不可逆迁移拦截均已通过；Layer-3+ 真机物理掉电仍绑定 `U-4` / `RISK-B-02` `E-deferred` 边界故保持 `partial`） |
 
 ---
+
+### 2026-12-14 本机巡检交接
+
+**交付范围**　`DEL-DIST-RUN`、`DEL-DATA-APP`、`DEL-UX-LOCAL` 的首个本机工作流，阶段 E 保持 `IN_PROGRESS`。本轮未变更工作站命令面板、守护进程八通道或冻结的旧包。
+
+| 验收对象 | 单机已验 | 下次交接时核对 |
+|---|---|---|
+| [E-DIST-002](../evidence/stage-e/e-dist-002-macos-survey-20261214.md) | 从同一归档代码独立签封两批 ZIP，交付 B 的只读 DMG 并安装到个人目录。只需本机账户即可进入授权流程 | 非开发者在另一台无源码 Mac 上从访达打开，记录系统检查、授权与首次保存。若被阻，保留原设置并登记阻断 |
+| [E-DATA-002](../evidence/stage-e/e-data-002-installed-reports-20261214.md) | 新输入于封存后提供。两次同版修订只推进一次，被拒修改可取回。强杀后原号查询、A → B → A 回装、撤权、另库恢复均通过 | 在该机选 CSV、图片和 JSON，换用两份未内置的脱敏资料，记录重开、图文一致性与需要帮助的步骤 |
+| [使用材料](../../desktop/guide/index.html) | 试制窗口完成示例、中文修改、搜索、两种导出和撤权。原生选择面板误禁有效 CSV，移除文件类型筛选后已复验后台数据往返 | 修正后原生 CSV 及 JSON 选择器、读屏、物理键盘和首次用时待验。按[试用表](../../desktop/guide/试用记录.html)区分独立完成、求助、被阻与未试 |
+
+H4 限此次单节点的真实签封入口和持久化路径。业务矩阵由测试代码确认授权。两批采用同一业务二进制的不同签封。门禁 1 仍需在升级前后实际执行同一份已冻结历史程序，门禁 6、长期 SABI 承诺、正式发行及现场 H8 分别裁定。
 
 ### 2026-12-13 主线证据复核
 

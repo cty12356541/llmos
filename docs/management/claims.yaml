@@ -1965,10 +1965,15 @@
     - desktop/src
     - desktop/src-tauri/src
     - desktop/src-tauri/tauri.conf.json
+    - desktop/src-tauri/tauri.survey.conf.json
   test_refs:
     - desktop/src-tauri/tests/d_road_001_non_dev_multi_app_e2e.rs
     - desktop/e2e/__tests__/gui-campaign.test.ts
+    - desktop/src-tauri/src/survey/install_test.rs
+    - desktop/scripts/check-survey-install.py
   evidence_refs:
+    - docs/evidence/stage-e/e-dist-002-macos-survey-20261214.md
+    - docs/evidence/stage-e/e-data-002-installed-reports-20261214.md
     - docs/evidence/stage-d/d-road-001-non-developer-multi-app-e2e-gate.md
     - docs/evidence/stage-d/d-gui-campaign-001-cross-platform-workstation-campaign.md
     - docs/evidence/stage-d/reviews/w74-stage-d-exit-gates.md
@@ -1977,6 +1982,7 @@
     - docs/evidence/stage-d/d-omnibar-002-desktop-preview-20261213.md
   assurance: H4
   limitations:
+    - "[2026-12-14] 仅独立巡检应用交付本机工作流。实窗为预演包，修正后的 CSV 与 JSON 选择器仍需真人复验。工作站命令面板未接入新任务。"
     - "已实证非开发者在 L0/L1/L2 零内部架构行话（0 CausalCone/LeaseEpoch/TypedIntent/0x1F/TaskAttempt/ExecutionFiber/receipt_hex）与零 Emoji 下持续使用多应用 4px 平铺、Ctrl+Space 自然语言跨应用目标与歧义澄清、Z4 350ms 安全授权、L1 16 态任务流与 L2 单行按需归因抽屉、L3 正交 DAG 编辑重授权、通知 ActionToken 核销、Ctrl+K 0x1F 零写搜索、ChooserGrant 保存与 [DUI-OFFLINE-001] 断网自治恢复；物理 macOS 触控板硬件巡检与 OS 原生安装器签名公证属发布部署边界"
     - "[复核 2026-12-13] 上列桌面结论限于各自受测场景。命令面板提交与确认回调未见真实任务派发，预置通知不证明同一用户任务已推进。"
   source: "stage-d-progress.md §D.1.1/§D.5.5 ROAD-D-001 + W74 独立退出评审（W69-W74，base 40f9967a）：PARTIAL_PASS（SATISFIED-WITH-BOUNDARIES）"
@@ -2194,10 +2200,16 @@
     - crates/nlos-package
     - crates/nlos-store-registry
     - scripts/run_road_e001_upgrade_matrix.py
+    - desktop/src-tauri/survey-host
+    - desktop/scripts/build-survey-trial.py
   test_refs:
     - tests/stage_e_road_e001_upgrade_gate
     - crates/nlos-certify/tests/e2e_trust_store_certify_pipeline.rs
+    - desktop/src-tauri/src/survey/install_test.rs
+    - desktop/scripts/check-survey-install.py
   evidence_refs:
+    - docs/evidence/stage-e/e-dist-002-macos-survey-20261214.md
+    - docs/evidence/stage-e/e-data-002-installed-reports-20261214.md
     - docs/evidence/stage-e/e-road-001-zero-recompile-host-upgrade-gate.md
     - docs/evidence/stage-e/e-market-001-reference-apps-and-drivers.md
     - docs/evidence/stage-e/reviews/w81-stage-e-exit-gates.md
@@ -2207,6 +2219,7 @@
     - docs/evidence/stage-e/e-eco-002-isolated-builds-20261213.md
   assurance: H7
   limitations:
+    - "[2026-12-14] E-DIST-002 与 E-DATA-002 的 H4 限于 Mac 单机新签封应用与持久库。A 与 B 为同源构建，使用测试确认。未证明历史 N−1 二进制跨宿主兼容、OS 强隔离或真人试用。"
     - "[2026-12-13] 带图报告是独立 CLI 的新输入实测。旧包未包含该程序，升级矩阵和应用结果不能合并推断实际安装执行、并发提交或授权恢复。"
     - "SATISFIED-WITH-BOUNDARIES：已在本地确定性多纪元宿主矩阵上实证冻结签名 N-1（target_sabi_epoch=1）参考多组件应用与用户态驱动在主系统原地升级至 N 后零重编译/零重打包/零重签完成状态恢复、能力续期、IPC、nlos-compat-shim 垫片协商、驱动热插拔、回滚与零残留卸载；公网多租户云市场分发、商业法币计费及维护者签署 SABI v1.0 / EXITED 批复保持显式边界"
     - "[后续承接 2026-11-22 W82-R4-IND] e-eco-001-road-a003-pure-code-no-model-20261122.md（H4）实证单机 macOS arm64 下无模型纯代码应用（零 LLM/HTTP 客户端 crate、双跳 .env_clear() 零密钥/代理变量）端到端安装、Fast 写 Artifact Rev 1、真实 SIGKILL 恢复写 Rev 2 与门控卸载/双版本保留闭环（nlos-slice-k 129 passed / 18 ignored）；仍属仓内无头构造性闭环，Linux/Windows 实机与外部独立第三方生态验收（DEL-ECO / DEL-DIST，H8=0）及维护者签认 ADR-0028 / SABI v1.0 保持显式边界"
@@ -3207,6 +3220,8 @@
     - desktop/src/views/store-catalog/__tests__/store-catalog-transparency.test.ts
     - crates/nlos-certify/tests/h7_supply_chain_adversarial.rs
   evidence_refs:
+    - docs/evidence/stage-e/e-dist-002-macos-survey-20261214.md
+    - docs/evidence/stage-e/e-data-002-installed-reports-20261214.md
     - docs/evidence/stage-e/e-sandbox-001-cross-platform-wasm-process-isolation.md
     - docs/evidence/stage-e/e-market-001-reference-apps-and-drivers.md
     - docs/evidence/stage-e/e-market-002-desktop-store-transparency-ui.md
@@ -3217,6 +3232,7 @@
     - docs/evidence/stage-e/e-eco-002-isolated-builds-20261213.md
   assurance: H7
   limitations:
+    - "[2026-12-14] E-DIST-002 与 E-DATA-002 的 H4 限于 Mac 单机新签封应用与持久库。A 与 B 为同源构建，使用测试确认。未证明历史 N−1 二进制跨宿主兼容、OS 强隔离或真人试用。"
     - "[2026-12-13] 带图报告是独立 CLI 的新输入实测。旧包未包含该程序，升级矩阵和应用结果不能合并推断实际安装执行、并发提交或授权恢复。"
     - "SATISFIED-WITH-BOUNDARIES：工作包 E6（W80 / M-E4）已交付双层不可信 Wasm 强沙箱（54/54 测试，闭合 U-9）、2 款参考多组件应用 + 2 款用户态驱动及 16/16 字节确定性封存 N-1 基准包、桌面实心商店 L1/L2/L3 透明面板与 Z4 联动（1933 断言）及 H7 供应链/吊销六类攻击对抗回归；Linux/macOS #[cfg(unix)] 沙箱分支由远端三平台 CI 常态守护"
     - "[后续承接 2026-11-22 W82-R4-IND] e-eco-001-road-a003-pure-code-no-model-20261122.md（H4）新增 ROAD-A-003 / NLOS-GEN-001 无模型纯代码应用端到端套件（road_a003_pure_code_e2e：零 LLM/HTTP 客户端依赖、双跳 .env_clear() 零密钥泄漏、SIGKILL 恢复写 Rev 2 与门控卸载 Artifact 保留，nlos-slice-k 129 passed / 18 ignored）；仍属仓内单机 macOS 构造性闭环，Linux/Windows 实机与外部独立第三方团队生态交付验收（DEL-ECO / DEL-DIST，H8=0）显式保留"
@@ -3235,6 +3251,8 @@
     - tests/stage_e_road_e001_upgrade_gate
     - tools/verify_stage_e_ledger_coverage.py
   evidence_refs:
+    - docs/evidence/stage-e/e-dist-002-macos-survey-20261214.md
+    - docs/evidence/stage-e/e-data-002-installed-reports-20261214.md
     - docs/evidence/stage-e/e-road-001-zero-recompile-host-upgrade-gate.md
     - docs/evidence/stage-e/e-ledger-001-v13-conformance-audit.md
     - docs/evidence/stage-e/reviews/w81-stage-e-exit-gates.md
@@ -3243,6 +3261,7 @@
     - docs/evidence/stage-e/e-eco-002-isolated-builds-20261213.md
   assurance: H7
   limitations:
+    - "[2026-12-14] E-DIST-002 与 E-DATA-002 的 H4 限于 Mac 单机新签封应用与持久库。A 与 B 为同源构建，使用测试确认。未证明历史 N−1 二进制跨宿主兼容、OS 强隔离或真人试用。"
     - "[2026-12-13] 带图报告是独立 CLI 的新输入实测。旧包未包含该程序，升级矩阵和应用结果不能合并推断实际安装执行、并发提交或授权恢复。"
     - "SATISFIED-WITH-BOUNDARIES：工作包 E7（W81 / M-E5）已交付 ROAD-E-001 主系统 N-1->N 零重编译升级全链路门禁、ledger-schema v1.3 机械覆盖率核验器及阶段 E 独立退出终审；阶段 E 顶层状态仍需维护者审阅全部退出门证据后正式批复 EXITED"
     - "[复核 2026-12-13] 原门禁漏检 nlos-task。现行 Python 和 Rust 门按声明与全目标锁定图复核，拒绝跨平台私有替换。历史包入口仍经 MockProvider 产生回执，尚未证明独立旧应用的二进制兼容。"

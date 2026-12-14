@@ -1,0 +1,102 @@
+{
+  "archives": [
+    "51bf827d318a7875724d46d8153b3a8aa0815ad78cc1ce52c0a865c9e252e854",
+    "232533f49d98de51044e37ba90d0342c415dc21e8ccb850d94464f9f185911c0"
+  ],
+  "inputSha256": [
+    "841bea61f4233b969e1ec364179f25e2b91542ed759ebbbbf0d519b65a8716c6",
+    "4b25e22c3e7db795f07d617a3deb88c55573b962427afdd6326ca56a29b75b84"
+  ],
+  "imageSha256": [
+    "d3025ac1fd83b66bb0f08db0e99789a74ccf6c056d4527852e8703c2215a039a",
+    "d8fc44638ce73755af6c37cfa684c8a1f31e9ea1fa13ae5ebce40574ca01a53c"
+  ],
+  "created": [
+    {
+      "artifactRevision": 1,
+      "commandId": "cf400af778c6bff5064cd27deea2f34a",
+      "execution": {
+        "inputSha256": "841bea61f4233b969e1ec364179f25e2b91542ed759ebbbbf0d519b65a8716c6",
+        "outputSha256": "76c867baf6a33150c3538bf7430c50e2817fdabbe71a9c4edb89f3e19fc0b043",
+        "pid": 81578,
+        "verb": "create"
+      },
+      "identity": {
+        "executableSha256": "5383113879caa8f6c9b507c90a01bb5a32ef93e5c8be045092e40e04439cdc7d",
+        "packageSha256": "1f8104e2bbc495bf59f39faabbc8ce41379b9bb99fdab6c96d31033b90f5be9a",
+        "generation": 1
+      },
+      "receiptId": "87aa66c0f9a7db4606a619f53b0318a5",
+      "reportId": "MOSS-BED-72Q",
+      "revision": 4,
+      "sha256": "841bea61f4233b969e1ec364179f25e2b91542ed759ebbbbf0d519b65a8716c6"
+    },
+    {
+      "artifactRevision": 1,
+      "commandId": "1b4d2e22af8534aa1f7c3bf6496b126a",
+      "execution": {
+        "inputSha256": "4b25e22c3e7db795f07d617a3deb88c55573b962427afdd6326ca56a29b75b84",
+        "outputSha256": "b06c82c3603f9b24d0a615b125ba573eff8099b0708883f495afa22bfdaea611",
+        "pid": 81616,
+        "verb": "create"
+      },
+      "identity": {
+        "executableSha256": "5383113879caa8f6c9b507c90a01bb5a32ef93e5c8be045092e40e04439cdc7d",
+        "packageSha256": "458f50911589440174f7dad0833bbaa4ac473fbf14d148a358635c780bd2407f",
+        "generation": 1
+      },
+      "receiptId": "4511af5bea91aa30109fe18451b7d0d1",
+      "reportId": "ORBIT-LAMP-H63",
+      "revision": 9,
+      "sha256": "4b25e22c3e7db795f07d617a3deb88c55573b962427afdd6326ca56a29b75b84"
+    }
+  ],
+  "downloads": 4,
+  "edited": [
+    {
+      "artifactRevision": 2,
+      "commandId": "3a5692e3950b3194e298b92933678b31",
+      "execution": {
+        "inputSha256": "18bf311e2535253116fc083ce2de86dc89159a0aa690f6d6d85ba1aeac6add08",
+        "outputSha256": "7ea566ac24f6cf7ac712a8f4a3c9153abeef32b1f56314bcda0a2f257cb6bea3",
+        "pid": 81594,
+        "verb": "edit"
+      },
+      "identity": {
+        "executableSha256": "5383113879caa8f6c9b507c90a01bb5a32ef93e5c8be045092e40e04439cdc7d",
+        "packageSha256": "1f8104e2bbc495bf59f39faabbc8ce41379b9bb99fdab6c96d31033b90f5be9a",
+        "generation": 1
+      },
+      "receiptId": "1c999673ce4ed01f4c4a71f23e3fe15b",
+      "reportId": "MOSS-BED-72Q",
+      "revision": 5,
+      "sha256": "a71abaef06a7e2360fbf007b45b711ee99ef7622682c9efc7fef10345f395934"
+    },
+    {
+      "artifactRevision": 2,
+      "commandId": "ab60b1e8badd624e7f10a4e59cbf052f",
+      "execution": {
+        "inputSha256": "673766f7223aeb12dac68c033eda6ab7b34768f61cafaf3e1819e332985d7af1",
+        "outputSha256": "2fb36cd46027f9ff6c95ed38dbd1f94fbb7821a117354475e387b2ab6e8b914b",
+        "pid": 81659,
+        "verb": "edit"
+      },
+      "identity": {
+        "executableSha256": "5383113879caa8f6c9b507c90a01bb5a32ef93e5c8be045092e40e04439cdc7d",
+        "packageSha256": "458f50911589440174f7dad0833bbaa4ac473fbf14d148a358635c780bd2407f",
+        "generation": 1
+      },
+      "receiptId": "12029974515fcdd3884161a6f5999dea",
+      "reportId": "ORBIT-LAMP-H63",
+      "revision": 10,
+      "sha256": "09047d1b2084381f1b658b8d7c59d9833a4d738984cab0ca33dc199886c27ddc"
+    }
+  ],
+  "losingEditRecovered": true,
+  "missingEntryRefused": true,
+  "mode": "installed-workers-with-test-consent",
+  "recoveredDigest": "a71abaef06a7e2360fbf007b45b711ee99ef7622682c9efc7fef10345f395934",
+  "reopenAndConsentMs": 546,
+  "rollbackReadBoth": true,
+  "signal": 9
+}

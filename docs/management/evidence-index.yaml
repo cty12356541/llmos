@@ -1334,6 +1334,20 @@
   assurance: H3
   date: "2026-12-13"
 # ---------------------------------------------------------------------------
+- id: e-dist-002-macos-survey-20261214
+  path: docs/evidence/stage-e/e-dist-002-macos-survey-20261214.md
+  title: "E-DIST-002 本机巡检安装盘与后台安装验证"
+  scope: "macOS arm64 内部 ZIP 与只读交接盘、签封入口、个人目录安装和回装。实际窗口用预演包，未验证独立机器首次双击、历史二进制升级、正式签名或公证。"
+  assurance: H4
+  date: "2026-12-14"
+# ---------------------------------------------------------------------------
+- id: e-data-002-installed-reports-20261214
+  path: docs/evidence/stage-e/e-data-002-installed-reports-20261214.md
+  title: "E-DATA-002 已安装巡检程序的保存、重开与交接"
+  scope: "单库执行两份封存后新输入，强杀查证、并发修订、回装、撤权、备份和恢复。授权由测试驱动，界面另验。未验证非开发者实测、整库回退或外部同步。"
+  assurance: H4
+  date: "2026-12-14"
+# ---------------------------------------------------------------------------
 # Stage E W82 External Dogfood Upstream Issue Report Registration
 # ---------------------------------------------------------------------------
 - id: e-dogfood-001-qq-agent-l015-channel-payload-bound

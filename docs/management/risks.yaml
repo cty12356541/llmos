@@ -111,6 +111,8 @@
   description: "runtime 或 UI 技术锁定（分域口径 2026-10-28，W73）：执行引擎（ADR-0001/0015）与工业工作站桌面壳（ADR-0025：Z0-Z4 五平面合成、L0-L3 渐进披露、UI-PARITY-001 12 域显控同构、四入口字节级 Receipt parity）均已实证，且跨平台工作站交互战役、中日英 CJK IME 组合态探针与 1000 轮 100K 任务 O(visible_rows)<=64 零泄漏浸泡测试已于 W73 闭合（D-GUI-CAMPAIGN-001 / D-A11Y-I18N-001，U-3 退役）；残域仅保留物理 macOS 硬件触控板/眼动人工巡检与 OS 原生安装器签名公证"
   mitigation: "GUI 严格通过 ADR-0011 认证 IPC 单一控制脊柱与显式 ControlScope 通信（108 项 Tauri 句柄零旁路），四入口 receipt_hex 字节级对等（D-IPC-001）、WCAG 2.2 AA 与 zh-CN/en-US 双语零行话一致性（D-A11Y-I18N-001）及五阶段工作站 E2E 战役（D-GUI-CAMPAIGN-001）均已落库；换壳成本严格受限于前端视图层"
   evidence_refs:
+    - docs/evidence/stage-e/e-dist-002-macos-survey-20261214.md
+    - docs/evidence/stage-e/e-data-002-installed-reports-20261214.md
     - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
     - docs/evidence/stage-e/e-dist-001-macos-shell-20261213.md
     - docs/evidence/stage-d/d-ipc-002-command-ownership-20261213.md
@@ -124,7 +126,7 @@
     - docs/evidence/stage-d/d-gui-campaign-001-cross-platform-workstation-campaign.md
     - docs/evidence/stage-d/d-road-001-non-developer-multi-app-e2e-gate.md
     - docs/evidence/stage-d/reviews/w74-stage-d-exit-gates.md
-  review_point: "W73/W74 已完成工作站 GUI 战役（闭合 U-3）、ROAD-D-001 非开发者多应用 E2E 门禁与阶段 D 独立退出评审；desktop 引入新重依赖或发布 OS 原生签名安装包前须过 README §7 选型门。DEL-UX 已核对两条路径并限制为预览。接入新建任务后仍须核对真实派发与同一任务回执。已有控制命令验证了进程内回执归属与模拟宿主的原号查证，仍需限定淘汰标识开销并验证重启恢复。"
+  review_point: "2026-12-14 独立巡检应用仅验证本机签封入口与报告。另验无源码机器的首次启动、真人操作、CSV 与 JSON 系统面板。W73/W74 已完成工作站 GUI 战役（闭合 U-3）、ROAD-D-001 非开发者多应用 E2E 门禁与阶段 D 独立退出评审；desktop 引入新重依赖或发布 OS 原生签名安装包前须过 README §7 选型门。DEL-UX 已核对两条路径并限制为预览。接入新建任务后仍须核对真实派发与同一任务回执。已有控制命令验证了进程内回执归属与模拟宿主的原号查证，仍需限定淘汰标识开销并验证重启恢复。"
 
 - id: RISK-B-07
   category: scale-impersonation
@@ -225,6 +227,8 @@
   description: "在兼容性边界与演进规则未充分暴露前过早宣称 SABI v1.0 冻结，导致后续小版本被迫破坏契约（关联 RISK-B-05）"
   mitigation: "明确区分两层：SABI v1.0 9/9 基线已通过 E1 黄金不可变门禁（epochs/v1.0 11 向量）、E3 sabi-compat-diff 破坏性变更阻断器、E6 四款解耦生态样板与 E7 ROAD-E-001 N-1->N 零重编译升级矩阵实证，其正式长期冻结仍待维护者终批；W82-B1（w82-b-contract-20261116）在不改 v1.0 9 通道的前提下依 SABI v1.1 纯增量新增 3 个通道（REGISTRY 共 12 通道，新增 epochs/v1.1 与 v1.1-blob-20261116），W82-B2/B3/B4 库级完成、W82-R3-GW-FIX（w82-r3-gateway-envelope-fix-20261121）修复 GAP-2 Part A，全 8 通道 daemon 挂载及后续 ROAD-E-001 复验尚待 ADR-0028（PROPOSED）签认"
   evidence_refs:
+    - docs/evidence/stage-e/e-dist-002-macos-survey-20261214.md
+    - docs/evidence/stage-e/e-data-002-installed-reports-20261214.md
     - docs/evidence/stage-e/reviews/nlos-evaluation-20261213.md
     - docs/evidence/stage-e/e-data-001-offline-report-20261213.md
     - docs/evidence/stage-e/e-eco-002-isolated-builds-20261213.md
@@ -234,7 +238,7 @@
     - docs/evidence/stage-e/e-road-001-zero-recompile-host-upgrade-gate.md
     - docs/evidence/stage-e/w82-b-contract-20261116.md
     - docs/evidence/stage-e/w82-r3-gateway-envelope-fix-20261121.md
-  review_point: "2026-12-13 原 18 条依赖违规已在参考包修复。四个交付根通过树外构建。带图报告只验证新 CLI 的快照处理。阶段 E 退出及长期冻结前仍须在独立机器实际运行冻结前后的同一程序，核对输入、输出与数据。全八通道挂载及后续 SABI 次版本演进时复核。"
+  review_point: "2026-12-13 原 18 条依赖违规已在参考包修复。四个交付根通过树外构建。2026-12-14 新签封的巡检程序已验证本机双批回装与持久报告。两批使用同一业务二进制。阶段 E 退出及长期冻结前仍须在独立机器实际运行冻结前后的同一程序，核对输入、输出与数据。全八通道挂载及后续 SABI 次版本演进时复核。"
 
 - id: RISK-E-02
   category: security-bypass

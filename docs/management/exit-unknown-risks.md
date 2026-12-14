@@ -8,6 +8,12 @@
 >
 > 评审输入：阶段 B [W31-G](../evidence/stage-b/reviews/w31g-road-b004-gates.md)、[W33-H](../evidence/stage-b/reviews/w33h-road-b001-b002.md)、[W34-A](../evidence/stage-b/reviews/w34a-six-gate-matrix.md)；阶段 C [W67 单机退出门评审](../evidence/stage-c/reviews/w67-stage-c-exit-gates.md) + [W73 跨主机联合退出门终审](../evidence/stage-c/reviews/w73-stage-c-xhost-exit-review.md)；阶段 D [W74 独立退出门综合证据终审](../evidence/stage-d/reviews/w74-stage-d-exit-gates.md)（`ROAD-D-001` / `UI-PARITY-001` / `D-core` 八包 / 安全负路径审计）；阶段 E [W81 独立退出门综合证据终审](../evidence/stage-e/reviews/w81-stage-e-exit-gates.md)（`ROAD-E-001` / `E0..E7` 16 份证据 / `ADR-0027 VERIFIED` / `ledger-schema v1.3` 全量回填）。
 
+## 2026-12-14 独立安装和本机使用
+
+- `RISK-B-06` · [本机巡检](../evidence/stage-e/e-dist-002-macos-survey-20261214.md)已有内部安装盘与可用工作流。旧版原生选择面板误禁 CSV，修正后通过后台回归。原生面板、新设备打开、真人试用及开发者签名仍待验。工作站新任务派发单列。
+- `RISK-E-01` / `RISK-B-05` · [两批回装](../evidence/stage-e/e-data-002-installed-reports-20261214.md)使用新签封的同一业务程序。历史旧包不动。仍需跨版本实际执行、整库恢复和长期兼容评审。
+- `RISK-B-08` · [下轮交接](./nlos-goal-delivery-plan.md#下一轮交接)用实际阻断和所需协助判断是否能独立完成。自动化复核不计入第二位人类维护者。
+
 ## 2026-12-13 复核增量
 
 [主线评审](../evidence/stage-e/reviews/nlos-evaluation-20261213.md)补充三项复验条件。历史证据保留，现有风险分级不变。

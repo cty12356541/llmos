@@ -189,6 +189,8 @@ P0 风险阻止 Stage 退出；P1 必须有 owner、缓解措施和明确复查�
 
 ## 11.3 阶段 E 管理入口（兼容制度与生态规模化，IN_PROGRESS）
 
+[2026-12-14 本机巡检交接](./stage-e-progress.md#2026-12-14-本机巡检交接) · [安装介质](../evidence/stage-e/e-dist-002-macos-survey-20261214.md) · [业务回执](../evidence/stage-e/e-data-002-installed-reports-20261214.md) · [试用指南](../../desktop/guide/index.html)。本轮完成 macOS arm64 内部试用的单机验证。独立设备、真人使用和原版旧程序跨宿主运行仍待验。
+
 [2026-12-13 主线复核](./stage-e-progress.md#2026-12-13-主线证据复核)发现的内部依赖已拆除，[四个交付根树外构建](../evidence/stage-e/e-eco-002-isolated-builds-20261213.md)通过。门禁 1 的真实旧程序执行仍待验证。A–D 退出和 W81 工程验收保留原范围。阶段 E 正式退出与长期 SABI 冻结均未签字。
 
 - [总交付计划](./nlos-goal-delivery-plan.md)沿用 v0.5。新增 24 个月时间窗为 `PROPOSED`。[跨计划超额](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)和依赖漏检的本机验收已通过。[W82-R5 候选复验](../evidence/stage-e/reviews/w82-r5-20261213.md)记录了本机八通道、七组性能数据和剩余合入条件。按[前 90 天的三次验收](./nlos-goal-delivery-plan.md#前-90-天的三次验收)检查安装、桌面任务和故障恢复。
