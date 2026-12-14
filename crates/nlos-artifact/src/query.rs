@@ -29,6 +29,59 @@ impl SqlRead for Transaction<'_> {
 }
 
 impl ArtifactStore {
+    /// Discovers up to 256 nonempty, unexpired heads for this exact application
+    /// and owner, in ascending ID order after the optional exclusive cursor.
+    /// The embedding host must authenticate and authorize this scope first.
+    /// Each page is a fresh observation. Recheck the selected revision before use.
+    ///
+    /// # Errors
+    ///
+    /// Returns an invalid owner or page size, corrupt metadata, or storage error.
+    pub fn list_owned_artifacts(
+        &self,
+        application_id: ApplicationId,
+        owner: &str,
+        after: Option<ArtifactId>,
+        limit: usize,
+        now_ms: u64,
+    ) -> Result<Vec<ArtifactRecord>, ArtifactError> {
+        crate::store::validate_text_component("owner", owner)?;
+        if !(1..=256).contains(&limit) {
+            return Err(ArtifactError::InvalidSpec("page size must be 1..=256"));
+        }
+        let connection = self.lock_connection()?;
+        let mut statement = connection.prepare(
+            "SELECT artifact_id, content_type, application_id, owner,
+                    head_revision, head_digest, created_at_ms, retention_ms
+             FROM artifacts
+             WHERE application_id = ?1 AND owner = ?2 AND artifact_id > ?3
+                   AND head_revision > 0
+             ORDER BY artifact_id",
+        )?;
+        // The empty BLOB sorts before every fixed-width ID, including zero.
+        let lower_bound = after
+            .as_ref()
+            .map_or(&[][..], |id| id.as_bytes().as_slice());
+        let mut rows = statement.query(params![
+            application_id.as_bytes().as_slice(),
+            owner,
+            lower_bound
+        ])?;
+        let mut records = Vec::with_capacity(limit);
+        while let Some(row) = rows.next()? {
+            let record = decode_artifact_row(row)?;
+            match crate::retention::ensure_readable(&record, now_ms) {
+                Ok(()) => records.push(record),
+                Err(ArtifactError::RetentionExpired { .. }) => continue,
+                Err(error) => return Err(error),
+            }
+            if records.len() == limit {
+                break;
+            }
+        }
+        Ok(records)
+    }
+
     /// Reads one revision's bytes, re-verifying the digest against the
     /// content address. A torn or corrupted blob surfaces as
     /// [`ArtifactError::DigestMismatch`]; a missing blob as

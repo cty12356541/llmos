@@ -826,6 +826,12 @@
   scope: "keygen/build/verify 三命令 + 可复现签名包文件 + 权威验签管线复用（W33-A/B1-4）；§6 conformance kit：包结构/manifest/验签一致性检查器 PKG-CONF-001..042（W33-C/X-3）"
   assurance: H3
   date: "2026-09-21"
+- id: b-artifact-008-owned-heads-20261214
+  path: docs/evidence/stage-b/b-artifact-008-owned-heads-20261214.md
+  title: "按应用与所有者重新发现本地报告"
+  scope: "Artifact 元数据精确筛选、保留期边界与跨连接的两页读取。授权与使用前复核由宿主负责"
+  assurance: H3
+  date: "2026-12-14"
 - id: b-driver-001-mock-provider-plane
   path: docs/evidence/stage-b/b-driver-001-mock-provider-plane.md
   title: "B-DRIVER-001：最小 provider driver plane（确定性 fake provider）"

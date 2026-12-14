@@ -1179,9 +1179,11 @@
     - docs/evidence/stage-b/b-artifact-005-retention-policy.md
     - docs/evidence/stage-b/b-artifact-006-provenance.md
     - docs/evidence/stage-b/b-artifact-007-package-sdk.md
+    - docs/evidence/stage-b/b-artifact-008-owned-heads-20261214.md
     - docs/evidence/stage-b/b-artifact-u12-concurrent-gc-20261121.md
   assurance: H3
   limitations:
+    - "本地报告发现按应用和所有者逐页筛选。授权、使用前版本复核由宿主负责，不保证跨页快照或扫描时间上限"
     - "加密/lineage/backfill/legal hold、sync/对象存储后端、真实 ENOSPC 探针未做；Task registry/operation admission 接线已由 008C2B/OP 切片承接"
     - "[后续承接] W82-R3-U12-GC（b-artifact-u12-concurrent-gc-20261121.md，H4）已在 macOS 修复 nlos-artifact put_revision/stage_revision BEGIN IMMEDIATE 跨进程 TOCTOU 并完成 7 子进程对抗矩阵（113 passed / 1 ignored x5），显式保留三平台 CI、sync.rs ReplicaSyncRetentionSet 与 nlos-store-registry 跨 crate 交错边界（U-12）"
   source: "stage-b-progress.md §3 B-ARTIFACT 行（base a01fd57）：IN_PROGRESS；001–007 各最小前缀 PARTIAL PASS"
