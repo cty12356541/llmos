@@ -1,0 +1,23 @@
+[package]
+name = "llmos-survey-host"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
+getrandom = "0.3"
+hex = "0.4"
+nlos-application = { path = "../../../crates/nlos-application" }
+nlos-artifact = { path = "../../../crates/nlos-artifact" }
+nlos-identity = { path = "../../../crates/nlos-identity" }
+nlos-types = { path = "../../../crates/nlos-types" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "0.11.1", default-features = false }
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
