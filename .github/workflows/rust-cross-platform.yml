@@ -338,6 +338,10 @@ jobs:
           python -IB desktop/scripts/package-survey-media.py --batch "$batches/B" \
             --expected-manifest-sha256 "$expected" --output "$RUNNER_TEMP/survey-media"
           (cd "$RUNNER_TEMP/survey-media" && shasum -a 256 -c SHA256SUMS)
+          practice="$RUNNER_TEMP/survey-practice.zip"
+          python -IB desktop/scripts/package-survey-practice.py --batch "$batches/B" \
+            --expected-manifest-sha256 "$expected" --output "$practice"
+          LLMOS_TEST_PRACTICE_ZIP="$practice" python -IB desktop/scripts/test_package_survey_practice.py -v
       # Replaying known inputs is a regression test. A field trial still needs
       # new, independently supplied records after both packages are sealed.
       - name: Recompute A and B document digests from the installed workers

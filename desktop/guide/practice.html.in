@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>开始练习 · NLOS 巡检</title>
+<style>
+:root {
+  --ink:#121c2f; --blue:#1641ba; --muted:#49596f; --line:#bcc7d6;
+  color:var(--ink); background:#fff;
+  font:17px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+* { box-sizing:border-box }
+body { margin:0 auto; width:min(100%,1050px); padding:clamp(1rem,4vw,2.4rem) clamp(1rem,4vw,2rem) }
+header { border-top:.34rem solid var(--ink); padding-top:.65rem; display:flex; flex-wrap:wrap;
+  justify-content:space-between; align-items:baseline; gap:.25rem 1rem; font-size:.91rem; color:var(--muted) }
+header b { color:var(--blue); letter-spacing:.04em }
+h1,h2,p,ol,figure { margin:0 }
+h1 { font-size:clamp(1.85rem,6.5vw,3.4rem); line-height:1.2; letter-spacing:-.025em; margin:1.3rem 0 .63rem }
+h2 { font-size:1.35rem; line-height:1.4 }
+p,li { text-wrap:pretty; overflow-wrap:anywhere; line-break:strict }
+strong,b { font-weight:650 }
+em,strong,a,code,.unit { white-space:nowrap }
+em { color:var(--blue); font-weight:650; font-style:normal }
+a { color:var(--blue); text-decoration-thickness:1px; text-underline-offset:.22em }
+a:focus-visible { outline:3px solid currentColor; outline-offset:3px }
+code { font:600 .93em/1.5 "SFMono-Regular",Menlo,monospace; overflow-wrap:anywhere }
+.intro { font-size:1.1rem }
+.note { margin-top:.45rem; color:var(--muted); font-size:.93rem }
+section,footer { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2.55fr); column-gap:1.8rem;
+  padding:1.55rem 0; border-top:1px solid var(--line); break-inside:avoid }
+section:first-of-type { margin-top:1.5rem; border-color:var(--ink) }
+.kicker { display:block; color:var(--blue); font-size:.9rem; margin-bottom:.35rem; letter-spacing:.04em }
+figure { margin-top:1.2rem }
+img { display:block; width:min(85%, 9rem); height:auto }
+figcaption { color:var(--muted); font-size:.83rem; line-height:1.45; margin-top:.45rem }
+ol { padding-left:1.46em }
+li { padding-left:.25em }
+li + li { margin-top:.6rem }
+li::marker { color:var(--blue); font-weight:650 }
+footer { border-color:var(--ink); padding:.9rem 0 0; font-size:.93rem }
+footer p { color:var(--muted) }
+@media screen and (max-width:710px) {
+  section,footer { grid-template-columns:minmax(0,1fr); row-gap:1rem }
+  h1 { text-wrap:balance }
+  h2 { font-size:1.18rem }
+  .side { display:flex; align-items:center; justify-content:space-between; gap:.45rem }
+  figure { max-width:35%; margin:0 }
+  img { width:100% }
+  figcaption { font-size:.78rem }
+  footer { row-gap:.3rem }
+  li + li { margin-top:.8rem }
+}
+@media screen {
+  main { container-type:inline-size }
+  em,strong,a,code { display:inline-block; max-width:100%; vertical-align:top;
+    white-space:normal; overflow-wrap:anywhere }
+  @container (max-width:14rem) {
+    .side { display:grid; gap:.75rem }
+    figure { max-width:8rem }
+    ol { list-style-position:inside; padding-left:0 }
+    li { padding-left:0 }
+  }
+}
+@page { size:A4 portrait; margin:15mm 16mm }
+@media print {
+  :root { font-size:12pt; line-height:1.62 }
+  body { width:auto; padding:0; margin:0 }
+  header { padding-top:2.5mm }
+  h1 { font-size:29pt; margin:6mm 0 3mm }
+  h2 { font-size:14pt }
+  .intro { font-size:12.5pt }
+  .note { margin-top:2mm; font-size:10.5pt }
+  section,footer { grid-template-columns:41mm minmax(0,1fr); column-gap:5mm }
+  section { padding:7mm 0 }
+  section:first-of-type { margin-top:6mm }
+  figure { margin-top:5mm }
+  img { width:34mm }
+  li + li { margin-top:3mm }
+  a { text-decoration:none; font-weight:600; color:var(--ink) }
+  footer { padding-top:4mm }
+  .screen { display:none }
+}
+</style>
+</head>
+<body>
+<header><b>NLOS 巡检</b><span>本机练习　/　模拟资料</span></header>
+<main>
+<h1>新建和接手巡检报告</h1>
+<p class="intro">打开已安装的 <strong>NLOS 巡检</strong>，点 <em>查看并授权</em>。核对范围，同意后点 <em>允许本次访问</em>。</p>
+<p class="note">练习会在本机报告库留下记录。请在应用里从“练习资料”文件夹选文件。<span class="screen">下划线文件名可另存。</span></p>
+<section aria-labelledby="seed">
+<div class="side">
+<h2 id="seed"><span class="kicker">01　育苗廊</span>从表格新建</h2>
+<figure><img src="data:image/png;base64,{{A_PNG_BASE64}}" alt="六格播种盘，四格出苗"><figcaption><span class="unit">第 1 条</span>配图</figcaption></figure>
+</div>
+<ol>
+<li>点 <em>新建报告</em>，记下自动生成的<strong>报告编号</strong>。在空白报告里点 <em>导入 CSV</em>，从“育苗廊”选 <a href="./育苗廊/育苗廊记录.csv" download>育苗廊记录.csv</a>。</li>
+<li>CSV 只带入文字。确认有 <strong>2 条记录</strong>，在<span class="unit">第 1 条</span>“六格播种盘”点 <em>选择照片</em>，选同一文件夹的 <a href="./育苗廊/育苗廊第1条配图.png" download>育苗廊第1条配图.png</a>。</li>
+<li>点 <em>保存报告</em>。看到“已保存<span class="unit">第 1 版</span>”后，按 <strong>⌘Q</strong> 退出。重新打开应用并授权。</li>
+<li>在<strong>报告库</strong>按编号打开刚才的报告。核对<span class="unit">第 1 版</span>、2 条记录和配图。窄窗先展开“报告库”或“待核对”。</li>
+</ol>
+</section>
+<section aria-labelledby="hall">
+<div class="side">
+<h2 id="hall"><span class="kicker">02　展厅</span>从备份接手</h2>
+<figure><img src="data:image/png;base64,{{B_PNG_BASE64}}" alt="展柜五盏灯，左起第四盏未亮"><figcaption>备份已含配图</figcaption></figure>
+</div>
+<ol>
+<li>点 <em>导入备份</em>，再点 <em>选择 JSON 备份</em>。从“展厅”选 <a href="./展厅/展厅备份.json" download>展厅备份.json</a>，核对编号 <code>ORBIT-LAMP-H63</code>、<strong>第 9 版</strong>、3 条记录后，点 <em>确认导入</em>。</li>
+<li>若提示编号已存在，原报告不会被覆盖。请停止这组练习，避免改动原件。导入成功后，核对<span class="unit">第 1 条</span>的灯具配图。</li>
+<li>在<span class="unit">第 3 条</span>“出口导览牌”点 <em>修改记录</em>。把“待复核”改为“正常”，备注填“已核对展区名称”，点 <em>保存修订</em>。</li>
+<li>确认已保存<strong>第 10 版</strong>。在搜索框输入“已核对展区名称”，点 <em>搜索</em>。应只看到“出口导览牌”，再点 <em>查看全部</em>。</li>
+<li>点 <em>导出网页</em>，完成后再点 <em>备份 JSON</em>。到“下载”核对两份文件名中的编号和版本。网页供阅读。JSON 可在没有同编号报告的库中恢复。</li>
+</ol>
+</section>
+</main>
+<footer><strong>练习结束</strong><p>点 <em>撤销授权</em>。已保存的报告和导出文件会保留。正式试用请另备脱敏资料。</p></footer>
+</body>
+</html>

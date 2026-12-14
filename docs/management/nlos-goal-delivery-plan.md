@@ -213,7 +213,7 @@ flowchart TD
 - [x] `DEL-EXT-PREP` 已登记[首轮资源与交接清单](#首轮资源与交接清单)。[本机试制](../evidence/stage-e/e-dist-001-macos-shell-20261213.md)核对了 macOS arm64 桌面壳，独立设备、发行权限和人类接手待落实。
 - [x] `W82-R5-SNAPSHOT-CROSSCHECK` [七组数据双判与八通道对照](../evidence/stage-e/reviews/w82-r5-20261213.md)完成。候选继续返修，未并入主线。
 - [x] `DEL-DATA-APP` [离线带图报告](../evidence/stage-e/e-data-001-offline-report-20261213.md)已用两组输入验证创建、重开、修改、检索和导出。首轮只测应用快照。后续的[宿主保存与恢复](../evidence/stage-e/e-data-002-installed-reports-20261214.md)已通过单机验证。
-- [x] 2026-12-14 · `DEL-DIST-RUN` 和 `DEL-UX-LOCAL` 完成 [macOS arm64 内部交接](../evidence/stage-e/e-dist-002-macos-survey-20261214.md)。应用、说明书与[试用表](../../desktop/guide/试用记录.html)已就绪。正式第 60 天验收仍需换人换机。
+- [x] 2026-12-14 · `DEL-DIST-RUN` 和 `DEL-UX-LOCAL` 完成 [macOS arm64 内部交接](../evidence/stage-e/e-dist-002-macos-survey-20261214.md)。应用、说明书、[离线练习包](../../desktop/README.md#生成离线练习包)与[试用表](../../desktop/guide/试用记录.html)已就绪。正式第 60 天验收仍需换人换机。
 
 **用一份报告复现两处问题。** 把两个独立处理步骤拆到两个计划。全局窗口为 1 时，最多一个步骤先进入执行准备。再让两个样板应用接受独立构建审计，故意引入内部库时必须拒绝。先按[评审附件](../evidence/stage-e/reviews/nlos-evaluation-20261213-artifacts/window.rs)和原清单复现，保留失败版本。首轮只需最小输入，完整报告在第 60 天验收。
 

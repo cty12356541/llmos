@@ -189,7 +189,7 @@ P0 风险阻止 Stage 退出；P1 必须有 owner、缓解措施和明确复查�
 
 ## 11.3 阶段 E 管理入口（兼容制度与生态规模化，IN_PROGRESS）
 
-[2026-12-14 本机巡检交接](./stage-e-progress.md#2026-12-14-本机巡检交接) · [安装介质](../evidence/stage-e/e-dist-002-macos-survey-20261214.md) · [业务回执](../evidence/stage-e/e-data-002-installed-reports-20261214.md) · [试用指南](../../desktop/guide/index.html)。本轮完成 macOS arm64 内部试用的单机验证。独立设备、真人使用和原版旧程序跨宿主运行仍待验。
+[2026-12-14 本机巡检交接](./stage-e-progress.md#2026-12-14-本机巡检交接) · [安装介质](../evidence/stage-e/e-dist-002-macos-survey-20261214.md) · [业务回执](../evidence/stage-e/e-data-002-installed-reports-20261214.md) · [试用指南](../../desktop/guide/index.html) · [离线练习包](../../desktop/README.md#生成离线练习包)。本轮完成 macOS arm64 内部试用的单机验证。独立设备、真人使用和原版旧程序跨宿主运行仍待验。
 
 [2026-12-13 主线复核](./stage-e-progress.md#2026-12-13-主线证据复核)发现的内部依赖已拆除，[四个交付根树外构建](../evidence/stage-e/e-eco-002-isolated-builds-20261213.md)通过。门禁 1 的真实旧程序执行仍待验证。A–D 退出和 W81 工程验收保留原范围。阶段 E 正式退出与长期 SABI 冻结均未签字。
 

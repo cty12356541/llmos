@@ -63,7 +63,22 @@ python3 -IB desktop/scripts/package-survey-media.py \
 (cd "$scratch/media" && shasum -a 256 -c SHA256SUMS)
 ```
 
-给试用者交付 `NLOS-Survey-macOS-arm64.dmg`，单独保留并核对当次回执的 `imageSha256`。ZIP 只有应用。相同 ZIP 制成的不同磁盘映像可有不同摘要。不要把用户的导出文件或已填写的记录表打进介质。
+给试用者交付 `NLOS-Survey-macOS-arm64.dmg`，单独保留并核对当次回执的 `imageSha256`。`llmos-survey-macos-arm64.zip` 只有应用。相同 ZIP 制成的不同磁盘映像可有不同摘要。不要把用户的导出文件或已填写的记录表打进介质。
+
+### 生成离线练习包
+
+试用者解压 `巡检练习资料.zip`，打开「练习资料」里的 **开始练习.html**。先用育苗廊的 CSV 和首条配图保存一份新报告，退出重开后按编号查回。再导入展厅的第 9 版备份，修改第三条、搜索并导出第 10 版。练习会在本机报告库留记录。遇到同号报告请停止这组练习，保留原件。
+
+维护者可沿用上面的批次和原始清单摘要。以下命令在临时目录中调用已核验的业务程序，只处理[两份合成输入](../docs/evidence/stage-e/e-data-002-installed-reports-20261214.md#练习资料联调)，无需启动窗口。
+
+```bash
+practice="$scratch/巡检练习资料.zip"
+python3 -IB desktop/scripts/package-survey-practice.py --batch "$scratch/release" \
+  --expected-manifest-sha256 "$expected" --output "$practice"
+LLMOS_TEST_PRACTICE_ZIP="$practice" python3 -IB desktop/scripts/test_package_survey_practice.py -v
+```
+
+将练习包和安装盘分开交付。保留当次 `archiveSha256` 供接收方核对。正式试用须另备脱敏资料，并单独填写[试用记录](guide/试用记录.html)。
 
 ## 默认任务管理器桌面壳
 
