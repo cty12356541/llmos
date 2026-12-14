@@ -177,6 +177,13 @@ async fn assembly_opens_authorities_binds_sockets_and_starts_the_worker() {
     // The health face is queryable and the worker is live.
     assert_ne!(daemon.recovery_health().state, RecoveryWorkerState::Stopped);
 
+    // Assembly spawns the worker asynchronously. Wait for it to leave
+    // Starting before comparing two independently sampled health views.
+    let running = RecoveryWorkerState::Running;
+    wait_until("recovery worker reaches Running", || {
+        daemon.recovery_health().state == running
+    });
+
     // The in-process dispatch face serves the same handler the sockets
     // serve, with every layer source wired and the executor arms powered
     // (W59-1); the arms with no implementation anywhere stay fail-closed.
@@ -186,10 +193,8 @@ async fn assembly_opens_authorities_binds_sockets_and_starts_the_worker() {
     let ControlOutcome::Inspected(inspection) = receipt.outcome.expect("health snapshot") else {
         panic!("expected aggregate health inspection");
     };
-    assert_eq!(
-        worker_state(inspection.worker_state),
-        daemon.recovery_health().state
-    );
+    assert_eq!(worker_state(inspection.worker_state), running);
+    assert_eq!(daemon.recovery_health().state, running);
 
     let unwired = daemon
         .dispatch_command(
