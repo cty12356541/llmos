@@ -155,6 +155,10 @@ fuzz/                3 cargo-fuzz targets with seed corpora (excluded from root 
 
 ## Building & Quick Trial
 
+**Offline field reports on Apple Silicon.** With the internal `NLOS 巡检.app` bundle, you can start from a sample or a [CSV template](desktop/guide/巡检记录模板.csv), attach a photo, save a revision, and reopen it after quitting. The app runs without a checkout, developer tools, or a model account. See the [Chinese user guide](desktop/guide/index.html) and [build and verification instructions](desktop/README.md#独立巡检试用版). These ad hoc builds have no Developer ID signature or notarization. Use anonymized data only.
+
+### Building from source
+
 **Prerequisites:** Rust (pinned via `rust-toolchain.toml`, MSRV `1.97`), Git. Optional for desktop/SDK trials: Node.js `>= 20` (Tauri 2 desktop), Python `>= 3.11` (`nlos-sdk`).
 
 **Platform support:** Windows, macOS, and Linux (verified across all three in CI).

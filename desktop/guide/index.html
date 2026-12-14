@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>NLOS 巡检 · 安装与交接</title>
+<style>
+:root {
+  font: 17px/1.72 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #121c2f; background: #fff; font-variant-numeric: tabular-nums;
+  --blue: #1641ba; --rule: #c6cdd8; --ink: #121c2f; --muted: #49596f;
+}
+* { box-sizing: border-box }
+body { margin: 0 auto; width: min(94%, 1060px); padding: 2.2rem clamp(.45rem,2vw,1.8rem) 0 }
+article { margin-bottom: 5rem }
+header, footer, nav { display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem 1.25rem }
+header { border-top: .32rem solid var(--ink); padding: .7rem 0; font-weight: 650 }
+header span:last-child, footer a { margin-left: auto }
+header span, footer, nav { font-size: .88rem; color: var(--muted) }
+header b { color: var(--blue); letter-spacing: .06em }
+h1, h2, p, h3 { margin: 0; text-wrap: pretty }
+h1, .head { margin: 1.4rem 0 1rem; font-size: clamp(2rem,6vw,3.7rem); line-height: 1.18; letter-spacing: -.025em; font-weight: 720 }
+p + p { margin-top: .52rem }
+.lead { font-size: 1.17rem; line-height: 1.55; max-width: 36em }
+nav { padding: 1rem 0 .1rem }
+a { color: var(--blue); text-underline-offset: .25em }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px }
+section { display: grid; grid-template-columns: minmax(10rem,1fr) minmax(0,2.6fr); gap: 1rem 1.8rem;
+  padding: 1.4rem 0; border-top: 1px solid var(--rule); scroll-margin-top: 1rem; break-inside: avoid }
+section:first-of-type { margin-top: 1.6rem; border-color: var(--ink) }
+section h2, h3 { font-size: 1.22rem; line-height: 1.42; font-weight: 650 }
+section h2 b, h3 b { display: block; color: var(--blue); font-size: .9rem; margin-bottom: .34rem }
+em { font-style: normal; font-weight: 640; color: var(--blue) }
+code, kbd { font: .93em/1.5 "SFMono-Regular", Menlo, monospace; overflow-wrap: anywhere; hyphens: none }
+kbd { border: 1px solid var(--rule); border-radius: .25em; padding: .05em .3em; white-space: nowrap }
+.note { font-size: .93rem; color: var(--muted) }
+.notice { border-left: .22rem solid var(--blue); padding-left: .85rem; margin-top: .85rem }
+footer { border-top: 1px solid var(--ink); padding-top: .65rem }
+@media (max-width: 700px) {
+  body { width: 100%; padding: 1.2rem }
+  article { margin-bottom: 3rem }
+  section { grid-template-columns: minmax(0,1fr); gap: .8rem }
+  section h2 b, h3 b { display: inline; margin-right: .7rem }
+  header span:last-child { margin-left: 0 }
+  header b { width: 100% }
+}
+@page { size: A4; margin: 15mm 16mm }
+@media print {
+  :root { font-size: 11pt; line-height: 1.55 }
+  body { padding: 0; width: auto; margin: 0 }
+  article { margin: 0 }
+  article + article { break-before: page }
+  nav, footer a { display: none }
+  a { text-decoration: none; color: var(--ink) }
+  h1, .head { font-size: 28pt; margin-top: 1rem }
+  section { grid-template-columns: 36mm minmax(0, 1fr); gap: 6mm; padding: 4mm 0 }
+  section:first-of-type { margin-top: 5mm }
+  section h2 b, h3 b { display: block }
+  .lead { max-width: none }
+}
+</style>
+</head>
+<body id="top">
+<main>
+<article aria-labelledby="title">
+<header><b>NLOS 巡检</b><span>Apple 芯片 Mac · 内部试用</span><span>01 / 02　安装与录入</span></header>
+<h1 id="title">完成第一份巡检报告</h1>
+<p class="lead">在 Mac 上用脱敏材料试用。手边没有资料时，可先选应用里的两条示例记录。</p>
+<nav aria-label="快速定位"><a href="#install">安装</a><a href="#input">从表格开始</a><a href="#handover">修改与备份</a><a href="#help">保存遇到问题</a><a href="./试用记录.html">试用记录</a></nav>
+<section id="install">
+<h2><b>01</b>打开应用</h2>
+<div>
+<p>已安装时，在访达按 <kbd>⇧⌘G</kbd>，输入 <code>~/Applications</code>，双击 <strong>NLOS 巡检</strong>。</p>
+<p>拿到磁盘映像时先双击打开。拿到 ZIP 时先用系统归档工具解压。把 <strong>NLOS 巡检.app</strong> 拖到个人文件夹里的“应用程序”，然后从那里打开。没有这个文件夹可先在个人文件夹里新建 <code>Applications</code>。</p>
+<p class="note">仅使用维护者当面或通过可信渠道交付的版本。试用包采用本地临时签名，未经 Apple 开发者签名和公证。若系统阻止打开，请停止并联系维护者取得可用版本，保留系统保护设置。</p>
+</div>
+</section>
+<section>
+<h2><b>02</b>确认本机访问</h2>
+<div>
+<p>点 <em>查看并授权</em>，核对范围。需要操作时点 <em>允许本次访问</em>。默认选择是“拒绝”。窗口切回来后要稍等片刻才能确认。超时可重新打开授权说明。</p>
+<p>一次授权最长 30 分钟。程序在当前系统账户下运行，未做强制系统隔离。无需联网、开发工具、模型密钥或付费账户。</p>
+</div>
+</section>
+<section id="input">
+<h2><b>03</b>准备记录</h2>
+<div>
+<p><strong>先试一遍</strong>　点 <em>填入可编辑示例</em>，把一条备注改成自己的文字，记下报告编号。</p>
+<p><strong>已有表格</strong>　先把<a href="./巡检记录模板.csv" download>巡检记录模板.csv</a>复制到可写文件夹。保留“线路、点位、状态、备注”四列和表头，状态填正常、待复核或异常。每格一行，去掉首尾空格。同一线路的点位不能重复。存成 UTF-8 CSV，在空白报告点 <em>导入 CSV</em>。</p>
+<p><strong>现场录入</strong>　也可逐项填写，点“添加记录”继续。每份报告 1 至 256 条。编号可用 1 至 64 个英文字母、数字、下划线或减号。</p>
+</div>
+</section>
+<section>
+<h2><b>04</b>加照片并保存</h2>
+<div>
+<p>用 <em>选择照片</em> 给对应记录配图。每条最多一张，全报告需 1 至 8 张。静态 JPEG 或 PNG 每张不超过 20 MB、2,400 万像素、长边 12,000 像素。应用按需缩小并转为 PNG。请核对读数是否清楚，原图另行保存。</p>
+<p>检查编号、线路、点位和照片，点 <em>保存报告</em>。看到“已保存第 1 版”后，在报告下方展开 <em>保存回执</em>。以后可修订状态和备注。需要换照片或点位时，请用新编号建另一份报告。</p>
+</div>
+</section>
+<footer><span>本机离线使用　·　仅用脱敏材料</span><a href="#handover">继续修改与备份 ↓</a></footer>
+</article>
+
+<article aria-labelledby="handover">
+<header><b>NLOS 巡检</b><span>Apple 芯片 Mac · 内部试用</span><span>02 / 02　核对与交接</span></header>
+<h2 class="head" id="handover">重开、修改与交接</h2>
+<p class="lead">交接前核对报告编号和版本，留一份可恢复的 JSON。需要给同事阅读时，另导出网页。</p>
+<section>
+<h3><b>05</b>验证保存结果</h3>
+<div>
+<p>按 <kbd>⌘Q</kbd> 退出，重新打开并授权。按编号从报告库选择刚才的报告。窄窗先展开“报告库”或“待核对”。报告多时点“加载更多”。核对备注、照片和版本。</p>
+<p>点 <em>修改记录</em>，更新状态或备注，点 <em>保存修订</em>。看到版本递增后，搜索备注中的关键词。搜索范围限本报告当前版。点“查看全部”返回。</p>
+</div>
+</section>
+<section>
+<h3><b>06</b>保存两种副本</h3>
+<div>
+<p><em>导出网页</em> 会在“下载”生成可离线阅读的 HTML。<em>备份 JSON</em> 保留当前版记录和配图。文件名带编号和版本，每次另存。点“打开下载文件夹”定位。另备一份 JSON 到获准的位置。</p>
+<p>在空白报告库点 <em>导入备份</em>，选 JSON，确认编号和版本后点 <em>确认导入</em>。同编号原报告会保留。导入会生成新的保存回执，历史回执和未决草稿仍在原账户。</p>
+<p class="notice">导出文件含完整备注和照片，未加密。撤权不会删除这些文件。请按资料权限保管和分享。</p>
+</div>
+</section>
+<section id="help">
+<h3><b>07</b>保存遇到问题</h3>
+<div>
+<p><strong>结果未明</strong>　记下 32 位保存编号。点“查询本次保存”或“查询上次保存”。重开后可在“待核对”里查看，或用“按保存编号查回执”。未确认结果前不要重复提交。</p>
+<p><strong>发现冲突</strong>　修订冲突时点“取回草稿并核对”，核对后再保存。新建时编号重复可直接改号。重开后在“待核对”选“编号重复 · 核对内容”，点“用新编号取回草稿”。已确认中断的新建操作可在预览中另存。</p>
+<p><strong>文件过大或库不可读</strong>　CSV、JSON 各限 1 MiB。报告太大时请缩小照片或分单。库校验失败时保持原目录不动，记下提示交维护者核查。请勿用备份直接替换数据库。</p>
+</div>
+</section>
+<section>
+<h3><b>08</b>结束试用</h3>
+<div>
+<p>先保存，再点 <em>撤销授权</em>。确认画面回到“尚未授权”。授权到期、撤权或退出都会清空未保存的输入。已保存的报告留在当前账户，不会自动同步。</p>
+<p>换版或卸载前先备份。退出后只移走应用，留好原版以便回装。若提示不兼容，请停止操作。报告库在 <code>~/Library/Application Support/io.github.cty12356541.llmos-survey/</code>，请勿移动或拆分。</p>
+</div>
+</section>
+<footer><span>交接核对　·　编号　版本　照片　备份</span><a href="#top">返回安装说明 ↑</a></footer>
+</article>
+</main>
+</body>
+</html>

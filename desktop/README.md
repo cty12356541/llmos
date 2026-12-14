@@ -1,4 +1,71 @@
-# llmos 任务管理器桌面壳(Tauri 2,W32-A 只读半 + W32-B 写入半 + W32-D 权限/预算可见 + W32-E 资源监控 + W32-F 应用表面呈现)
+# llmos 桌面应用
+
+## 独立巡检试用版
+
+**试用者先看[安装与交接指南](guide/index.html)。** 在 Apple 芯片 Mac 上打开 DMG 或解压 ZIP，把 `NLOS 巡检.app` 拖到个人应用程序文件夹，再从该文件夹双击打开。点“查看并授权”，用示例或[四列 CSV 模板](guide/巡检记录模板.csv)和一张脱敏照片完成首份报告。保存后退出再打开，分别导出网页和 JSON。试用者无需以下开发环境。
+
+交接给另一人时，保留当次安装包和维护者单独提供的校验值。可用[试用记录](guide/试用记录.html)记下哪些步骤独立完成、哪些需要帮助。首次试用请单独核对系统文件面板能否选中 CSV 和 JSON。记录中无需填写报告内容或个人信息。
+
+| 试用范围 | 操作与限制 |
+|---|---|
+| 输入 | 中文表头为 `线路,点位,状态,备注`，也接受 `route,checkpoint,status,note`。状态为正常、异常、待复核或 `ok`、`issue`、`pending`。使用 UTF-8 CSV，单格单行，无首尾空格，最多 256 条。导入只填写空白单据，保留手填编号，需另选照片并手动保存。 |
+| 图文 | 整份报告 1 至 8 张图片，每条至多一张。静态 JPEG 或 PNG 输入限 20 MB、2,400 万像素、长边 12,000 像素。按需转为 PNG 并缩至每张 256 KiB 以内。单份报告及备份受 1 MiB 上限约束，必要时拆分。请另存原图。 |
+| 修订与恢复 | 首次保存后可修订状态与备注。按打开时的版本和摘要提交。已提交按编号可查，冲突草稿可与当前版对照，结果不明时先查原保存编号。禁止自动重发。备份只恢复一个业务版本，保留其版本号，新库重新计存储修订。 |
+| 本机边界 | 仅试用本机账户，授权最长 30 分钟。撤销、到期、退出会清空窗口中的未保存输入。导出会在“下载”生成未加密的独立文件。资料目录为 `~/Library/Application Support/io.github.cty12356541.llmos-survey/`。卸载应用时保留该目录。不要手改或单独还原库内文件。 |
+
+本批在本机临时签名。包内业务程序的签名使用每批生成的 Ed25519 密钥，宿主固定公钥和包摘要。仅从可信渠道取得程序与校验值。没有 Apple Developer ID、公证或正式更新渠道。系统阻止启动时请保留保护设置，向维护者索取可用版本。只使用脱敏材料。进程按当前账户权限运行，未提供强制系统级隔离、跨账户共享或联网同步。
+
+### 从干净目录复验
+
+以下命令从仓库根目录执行。需要 Apple 芯片 Mac、Xcode 命令行工具、仓库指定的 Rust、Node.js、Python 和可运行的 Chromium。联网只用于准备锁定依赖。离线复验沿用同一台构建机的依赖缓存。默认工作站与巡检包分开构建。
+
+```bash
+set -euo pipefail
+npm --prefix desktop ci --ignore-scripts
+for workspace in desktop/src-tauri examples/ecosystem-apps; do
+  cargo fetch --locked --target aarch64-apple-darwin --manifest-path "$workspace/Cargo.toml"
+done
+scratch="$(mktemp -d)"
+export CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+python3 -IB desktop/scripts/verify-survey-trial.py \
+  --target-dir "$scratch/target" --output "$scratch/batches"
+```
+
+[复验入口](scripts/verify-survey-trial.py)默认在后台检查打包、安装、模拟 IPC 的无界面 Chromium 前端、Rust 格式和 Clippy。随后生成两个独立签封的批次，运行真实子进程、中断恢复和多进程用例。业务矩阵通过测试专用的确认动作驱动宿主，交付窗口没有跳过确认的入口。只有在专用图形测试机上才加 `--launch`，该选项会在临时个人目录启动两个真实窗口，均停在授权前。
+
+在 `batches` 里，`A/` 和 `B/` 各含应用、ZIP、清单与锁文件组件清单。`A.json`、`B.json` 是本次构建直接返回的回执，`matrix.json` 含两份合成输入的摘要和实测结果。组件清单列出锁定依赖，可能包含未链接目标。它不能代替按实际链接依赖审核的发行 SBOM。CI 不发布这些内部制品。
+
+### 生成一份包与独立验包
+
+沿用上面的依赖和临时目录。构建目标和输出目录必须分开，已存在的输出不会被覆盖。
+
+```bash
+python3 -IB desktop/scripts/build-survey-trial.py \
+  --target-dir "$scratch/target" --output "$scratch/release" > "$scratch/receipt.json"
+expected="$(python3 -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifestSha256"])' "$scratch/receipt.json")"
+python3 -IB desktop/scripts/build-survey-trial.py --verify "$scratch/release" \
+  --expected-manifest-sha256 "$expected"
+```
+
+跨人复核时，接收方应从独立可信记录取得原始 `manifestSha256`。直接重算待验目录的摘要只能检查内部一致性。检查器会对照文件、签名、固定入口和 ZIP 解包结果。要测试冻结后的独立输入，使用 [check-survey-install.py](scripts/check-survey-install.py) 的 `--first 目录 清单摘要 --second 目录 清单摘要 --reports 甲.json 乙.json`。输入是两份不同编号的 [document-v1 原始报告](../examples/ecosystem-apps/README.md#离线编辑带图报告)，首条记录各带一张不同的有效 PNG。该命令编译并运行验收用例，试用者不需要运行。
+
+实现分为[专用前端](src/survey)、[账户与授权桥](src-tauri/src/survey.rs)、[安装与持久化宿主](src-tauri/survey-host)和[独立应用](../examples/ecosystem-apps/field-survey-app)。仅 `local-survey` 注册 `survey_request`。以新库开始试用，早期未交付的实验库缺少一致性记录时会被拒绝。已备份的 JSON 可在空白试用库导入。整套账户目录一同回退、独立机器和原版旧应用跨宿主升级仍需另验。
+
+### 制作离线交接盘
+
+沿用上一节的单批 ZIP 和原始校验值。[制盘工具](scripts/package-survey-media.py)仅从已核验的归档提取应用，把指南、CSV 模板和首次试用核对表放进只读磁盘映像。可加 `--guide-pdf` 指定由维护者从本版指南打印并审阅过的本地 PDF。使用新输出目录，命令不安装应用。
+
+```bash
+python3 -IB desktop/scripts/test_package_survey_media.py
+python3 -IB desktop/scripts/package-survey-media.py \
+  --batch "$scratch/release" --expected-manifest-sha256 "$expected" \
+  --output "$scratch/media" > "$scratch/media-receipt.json"
+(cd "$scratch/media" && shasum -a 256 -c SHA256SUMS)
+```
+
+给试用者交付 `NLOS-Survey-macOS-arm64.dmg`，单独保留并核对当次回执的 `imageSha256`。ZIP 只有应用。相同 ZIP 制成的不同磁盘映像可有不同摘要。不要把用户的导出文件或已填写的记录表打进介质。
+
+## 默认任务管理器桌面壳
 
 可信桌面 Task Manager 外壳:TypeScript 前端 + Rust 后端命令层。后端每条
 inspect/控制命令都经 **ADR-0011 challenge-response 认证入口**
@@ -15,9 +82,9 @@ ROAD-B-002 第四能力维度):Application 声明的 UI Surface 经本地应用
 **parity 钉死是 W32-C**——本壳
 只带读路径自检 + 一条 pause-operation 写路径探针 + W32-D 成本事实自检。
 
-目录独立:本目录自带 `package.json` 与 `src-tauri/Cargo.toml`(后者含空
-`[workspace]` 表,是独立 workspace 根),不改动仓库根 `Cargo.toml` 的
-members,对 `crates/` 的依赖只以相对 path dep 出现在 `src-tauri/Cargo.toml`。
+本目录自带 `package.json` 与 `src-tauri/Cargo.toml`。桌面 Rust workspace 以
+`src-tauri` 为根，默认成员为任务管理器包，另含 `survey-host`。
+仓库根 workspace 的成员不变。
 
 ## 结构
 

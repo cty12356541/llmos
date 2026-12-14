@@ -330,6 +330,14 @@ jobs:
           test -x "$CHROME"
           python -IB desktop/scripts/verify-survey-trial.py --launch \
             --target-dir desktop/src-tauri/target --output "$RUNNER_TEMP/survey-batches"
+      - name: Verify read-only handover image and offline guides
+        run: |
+          python -IB desktop/scripts/test_package_survey_media.py
+          batches="$RUNNER_TEMP/survey-batches"
+          expected="$(python -IB -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifestSha256"])' "$batches/B.json")"
+          python -IB desktop/scripts/package-survey-media.py --batch "$batches/B" \
+            --expected-manifest-sha256 "$expected" --output "$RUNNER_TEMP/survey-media"
+          (cd "$RUNNER_TEMP/survey-media" && shasum -a 256 -c SHA256SUMS)
 
   scale-probe:
     # GitHub Actions 不支持按 job 声明触发器，用 if 限定：

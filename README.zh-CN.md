@@ -155,6 +155,10 @@ fuzz/                3 个 cargo-fuzz 目标与种子语料库（独立于根 wo
 
 ## 构建与本地快速试用
 
+**在 Apple 芯片 Mac 上离线做一份报告。** 拿到内部试用包后，打开 `NLOS 巡检.app`，从应用里的示例或[巡检表模板](desktop/guide/巡检记录模板.csv)开始。配图保存后可以退出重开、修订、导出网页和备份。使用时无需源码、开发工具或模型账户。参看[安装与交接指南](desktop/guide/index.html)和[构建与验收方法](desktop/README.md#独立巡检试用版)。本批仅有本地临时签名，未经 Apple 开发者签名及公证，请只用脱敏资料。
+
+### 从源码构建
+
 **前置条件：** Rust（工具链版本由 `rust-toolchain.toml` 固定，MSRV `1.97`）、Git。桌面壳与多语言 SDK 本地试用可选安装：Node.js `>= 20`（Tauri 2 桌面）、Python `>= 3.11`（`nlos-sdk`）。
 
 **平台支持：** Windows、macOS、Linux（CI 全矩阵覆盖三大平台）。

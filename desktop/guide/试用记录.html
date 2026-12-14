@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>NLOS 巡检 · 试用记录</title>
+<style>
+:root {
+  font: 17px/1.72 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #121c2f; background: #fff; font-variant-numeric: tabular-nums;
+  --blue: #1641ba; --rule: #c6cdd8; --ink: #121c2f; --muted: #49596f;
+}
+* { box-sizing: border-box }
+body { margin: 0 auto; width: min(94%, 1060px); padding: 2.2rem clamp(.45rem,2vw,1.8rem); overflow-wrap: anywhere }
+header, .choices { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem 1.25rem }
+header { align-items: baseline; border-top: .32rem solid var(--ink); padding: .7rem 0; font-weight: 650 }
+header b { color: var(--blue); letter-spacing: .06em }
+header span:last-child { margin-left: auto }
+header span, footer { font-size: .88rem; color: var(--muted) }
+h1, h2, p { margin: 0; text-wrap: pretty }
+h1 { margin: 1.4rem 0 1rem; font-size: clamp(2rem,6vw,3.7rem); line-height: 1.18; letter-spacing: -.025em; font-weight: 720 }
+.lead { font-size: 1.17rem; line-height: 1.55 }
+.note { color: var(--muted); font-size: .93rem }
+section, footer { border-top: 1px solid var(--ink); padding-top: 1rem; margin-top: 1.5rem }
+h2 { font-size: 1.22rem; font-weight: 650; line-height: 1.42 }
+h2 b { margin-right: .85rem; font-size: .9rem; color: var(--blue) }
+h2 + p, .lead + p { margin-top: .35rem }
+.line { display: grid; grid-template-columns: 6.5rem minmax(0,1fr); align-items: center }
+.line:first-of-type, .support { margin-top: .6rem }
+label { display: flex; align-items: center; gap: .38rem; cursor: pointer; min-height: 2.65rem }
+input {
+  appearance: none; -webkit-appearance: none; margin: 0; display: grid; place-items: center; flex: none;
+  width: 1.1rem; height: 1.1rem; border-radius: 50%; border: 1.4px solid var(--muted); cursor: pointer;
+}
+input:checked { border-color: var(--blue) }
+input:checked::before { content: ""; border-radius: 50%; border: .32rem solid var(--blue) }
+input:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px }
+.step { display: grid; grid-template-columns: minmax(0,1fr) repeat(4,5.6rem); align-items: center; border-top: 1px solid var(--rule) }
+.step p { display: grid; grid-template-columns: 3.7rem minmax(0,1fr); padding: .55rem .5rem .55rem 0 }
+.step label { justify-content: center; height: 100%; gap: 0 }
+.step label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.columns { margin-top: .8rem; padding: .5rem 0; font-size: .93rem; color: var(--muted); text-align: center }
+.columns b:first-child { text-align: left }
+.optional { margin-top: .6rem }
+footer b { color: var(--ink) }
+@media (forced-colors: active) {
+  input { appearance: auto }
+  input:checked::before { display: none }
+}
+@media screen and (hover: hover) {
+  label:hover { color: var(--blue) }
+  .step:has(input:hover), .step:focus-within { background: #f1f5fc }
+}
+@media screen and (min-width: 801px) {
+  .columns { position: sticky; top: 0; background: #fff; z-index: 1; border-bottom: 1px solid var(--rule) }
+  .columns + .step { border-top: none }
+  .step input { scroll-margin-top: 3rem }
+}
+@media screen and (max-width: 800px) {
+  body { width: 100%; padding: 1.2rem clamp(.8rem, 4vw, 1.2rem) }
+  header span:last-child { margin-left: 0 }
+  header b { width: 100% }
+  .line { display: block; margin-top: .7rem }
+  .columns { display: none }
+  .step { grid-template-columns: repeat(4,minmax(0,1fr)); padding: .7rem 0 }
+  .columns + .step { margin-top: .9rem }
+  .step p { grid-column: 1 / -1; padding: 0 0 .65rem; grid-template-columns: 3.2rem minmax(0,1fr) }
+  .step label { flex-direction: column; gap: .22rem; font-size: .9rem }
+  .step label span { position: static; width: auto; height: auto; overflow: visible; clip-path: none }
+}
+@media screen and (max-width: 300px) {
+  .step { grid-template-columns: repeat(2,minmax(0,1fr)); row-gap: .5rem }
+  .step p { display: block }
+  .step p b { display: block }
+}
+@page { size: A4; margin: 15mm 16mm }
+@media print {
+  :root { font-size: 11pt; line-height: 1.5 }
+  body { width: auto; margin: 0; padding: 0 }
+  header { padding: 2mm 0 }
+  h1 { font-size: 28pt; margin: 2mm 0 3mm }
+  .lead { font-size: 1rem }
+  .screen { display: none }
+  section, footer { padding-top: 3mm; margin-top: 4mm }
+  h2 + p { margin-top: 1mm }
+  .line:first-of-type, .support { margin-top: 2mm }
+  .line { grid-template-columns: 24mm minmax(0,1fr) }
+  .choices { gap: 0 3.8mm; font-size: 10.5pt }
+  label { min-height: 7.4mm; gap: 1.2mm }
+  input { width: 4mm; height: 4mm; border-width: 1pt }
+  input:checked::before { border-width: 1.15mm }
+  /* Leave a fresh copy clear for marking by hand. */
+  form:not(:has(input:checked:not([checked]))) input:checked { border-color: var(--muted) }
+  form:not(:has(input:checked:not([checked]))) input:checked::before { display: none }
+  .step { grid-template-columns: minmax(0,1fr) repeat(4,18mm); break-inside: avoid }
+  .step p { grid-template-columns: 12mm minmax(0,1fr); padding: 1.35mm 1mm 1.35mm 0; font-size: 10.5pt }
+  .columns { margin-top: 2mm; padding: 1.2mm 0 }
+}
+</style>
+</head>
+<body>
+<main>
+<header><b>NLOS 巡检</b><span>Apple 芯片 Mac · 内部试用</span><span>01 / 01　试用记录</span></header>
+<h1>首次试用核对表</h1>
+<p class="lead">一份报告填一张表。只勾选，不写个人或业务信息。中途停下也请保留结果。</p>
+<p class="note screen">本页不会自动保存。关闭前请用浏览器打印或另存为 PDF，选 A4 并关闭页眉和页脚。也可以先打印空表。</p>
+<form autocomplete="off">
+<section>
+<h2><b>01</b>试用材料与用时</h2>
+<p class="note">真实记录和照片须先脱敏。首次用时从打开应用算到出现“已保存第 1 版”。</p>
+<div class="line" role="radiogroup" aria-labelledby="source">
+  <b id="source">记录来源</b>
+  <div class="choices">
+    <label><input type="radio" name="source" value="demo">应用示例</label>
+    <label><input type="radio" name="source" value="template">模板示例</label>
+    <label><input type="radio" name="source" value="csv">真实记录（CSV）</label>
+    <label><input type="radio" name="source" value="manual">真实记录（手填）</label>
+    <label><input type="radio" name="source" value="none">未录入</label>
+  </div>
+</div>
+<div class="line" role="radiogroup" aria-labelledby="photo">
+  <b id="photo">配图来源</b>
+  <div class="choices">
+    <label><input type="radio" name="photo" value="sample">示例插图</label>
+    <label><input type="radio" name="photo" value="own">自备脱敏照片</label>
+    <label><input type="radio" name="photo" value="both">两者都有</label>
+    <label><input type="radio" name="photo" value="none">未配图</label>
+  </div>
+</div>
+<div class="line" role="radiogroup" aria-labelledby="time">
+  <b id="time">首次用时</b>
+  <div class="choices">
+    <label><input type="radio" name="time" value="short">少于 5 分钟</label>
+    <label><input type="radio" name="time" value="mid">5 至 15 分钟</label>
+    <label><input type="radio" name="time" value="long">超过 15 分钟</label>
+    <label><input type="radio" name="time" value="unknown">没计时</label>
+    <label><input type="radio" name="time" value="none">未保存</label>
+  </div>
+</div>
+</section>
+<section>
+<h2><b>02</b>每一步的结果</h2>
+<p class="note">每行选一项。看指南也算独立。有人指点或代操作算有人帮助。试过没完成选“被阻”，留空算未试。</p>
+<div class="step columns" aria-hidden="true">
+  <b>操作与核对要点</b><b>独立完成</b><b>有人帮助</b><b>被阻</b><b>未试</b>
+</div>
+<div class="step" role="radiogroup" aria-labelledby="install">
+  <p id="install"><b>安装</b>把应用复制到个人“应用程序”文件夹</p>
+  <label><input type="radio" name="install" value="alone"><span>独立完成</span></label>
+  <label><input type="radio" name="install" value="help"><span>有人帮助</span></label>
+  <label><input type="radio" name="install" value="blocked"><span>被阻</span></label>
+  <label><input type="radio" name="install" value="skip" checked><span>未试</span></label>
+</div>
+<div class="step" role="radiogroup" aria-labelledby="open">
+  <p id="open"><b>启动</b>打开应用，看到“查看并授权”</p>
+  <label><input type="radio" name="open" value="alone"><span>独立完成</span></label>
+  <label><input type="radio" name="open" value="help"><span>有人帮助</span></label>
+  <label><input type="radio" name="open" value="blocked"><span>被阻</span></label>
+  <label><input type="radio" name="open" value="skip" checked><span>未试</span></label>
+</div>
+<div class="step" role="radiogroup" aria-labelledby="grant">
+  <p id="grant"><b>授权</b>允许本次访问，进入新建报告页</p>
+  <label><input type="radio" name="grant" value="alone"><span>独立完成</span></label>
+  <label><input type="radio" name="grant" value="help"><span>有人帮助</span></label>
+  <label><input type="radio" name="grant" value="blocked"><span>被阻</span></label>
+  <label><input type="radio" name="grant" value="skip" checked><span>未试</span></label>
+</div>
+<div class="step" role="radiogroup" aria-labelledby="record">
+  <p id="record"><b>录入</b>填入记录，核对备注和配图</p>
+  <label><input type="radio" name="record" value="alone"><span>独立完成</span></label>
+  <label><input type="radio" name="record" value="help"><span>有人帮助</span></label>
+  <label><input type="radio" name="record" value="blocked"><span>被阻</span></label>
+  <label><input type="radio" name="record" value="skip" checked><span>未试</span></label>
+</div>
+<div class="step" role="radiogroup" aria-labelledby="save">
+  <p id="save"><b>保存</b>看到“已保存第 1 版”，展开保存回执</p>
+  <label><input type="radio" name="save" value="alone"><span>独立完成</span></label>
+  <label><input type="radio" name="save" value="help"><span>有人帮助</span></label>
+  <label><input type="radio" name="save" value="blocked"><span>被阻</span></label>
+  <label><input type="radio" name="save" value="skip" checked><span>未试</span></label>
+</div>
+<div class="step" role="radiogroup" aria-labelledby="reopen">
+  <p id="reopen"><b>重开</b>退出应用再打开，授权后核对原报告图文</p>
+  <label><input type="radio" name="reopen" value="alone"><span>独立完成</span></label>
+  <label><input type="radio" name="reopen" value="help"><span>有人帮助</span></label>
+  <label><input type="radio" name="reopen" value="blocked"><span>被阻</span></label>
+  <label><input type="radio" name="reopen" value="skip" checked><span>未试</span></label>
+</div>
+<div class="step" role="radiogroup" aria-labelledby="edit">
+  <p id="edit"><b>修订</b>改备注并保存修订，看到版本号增加</p>
+  <label><input type="radio" name="edit" value="alone"><span>独立完成</span></label>
+  <label><input type="radio" name="edit" value="help"><span>有人帮助</span></label>
+  <label><input type="radio" name="edit" value="blocked"><span>被阻</span></label>
+  <label><input type="radio" name="edit" value="skip" checked><span>未试</span></label>
+</div>
+<div class="step" role="radiogroup" aria-labelledby="search">
+  <p id="search"><b>搜索</b>用新备注中的关键词找到这条记录</p>
+  <label><input type="radio" name="search" value="alone"><span>独立完成</span></label>
+  <label><input type="radio" name="search" value="help"><span>有人帮助</span></label>
+  <label><input type="radio" name="search" value="blocked"><span>被阻</span></label>
+  <label><input type="radio" name="search" value="skip" checked><span>未试</span></label>
+</div>
+<div class="step" role="radiogroup" aria-labelledby="web">
+  <p id="web"><b>网页</b>导出网页，离线打开能看清文字和图片</p>
+  <label><input type="radio" name="web" value="alone"><span>独立完成</span></label>
+  <label><input type="radio" name="web" value="help"><span>有人帮助</span></label>
+  <label><input type="radio" name="web" value="blocked"><span>被阻</span></label>
+  <label><input type="radio" name="web" value="skip" checked><span>未试</span></label>
+</div>
+<div class="step" role="radiogroup" aria-labelledby="backup">
+  <p id="backup"><b>备份</b>点“备份 JSON”，在下载文件夹找到文件</p>
+  <label><input type="radio" name="backup" value="alone"><span>独立完成</span></label>
+  <label><input type="radio" name="backup" value="help"><span>有人帮助</span></label>
+  <label><input type="radio" name="backup" value="blocked"><span>被阻</span></label>
+  <label><input type="radio" name="backup" value="skip" checked><span>未试</span></label>
+</div>
+<div class="step" role="radiogroup" aria-labelledby="revoke">
+  <p id="revoke"><b>撤权</b>点“撤销授权”，看到“尚未授权”</p>
+  <label><input type="radio" name="revoke" value="alone"><span>独立完成</span></label>
+  <label><input type="radio" name="revoke" value="help"><span>有人帮助</span></label>
+  <label><input type="radio" name="revoke" value="blocked"><span>被阻</span></label>
+  <label><input type="radio" name="revoke" value="skip" checked><span>未试</span></label>
+</div>
+<div class="step" role="radiogroup" aria-labelledby="restore">
+  <p id="restore"><b>恢复</b>在另一空白库导入备份，核对图文和版本</p>
+  <label><input type="radio" name="restore" value="alone"><span>独立完成</span></label>
+  <label><input type="radio" name="restore" value="help"><span>有人帮助</span></label>
+  <label><input type="radio" name="restore" value="blocked"><span>被阻</span></label>
+  <label><input type="radio" name="restore" value="skip" checked><span>未试</span></label>
+</div>
+<p class="note optional">恢复为选做项。没有获准使用的另一空白库时，选“未试”。请勿清空原库。</p>
+</section>
+<section>
+<h2 id="support"><b>03</b>接下来最需要哪种帮助？</h2>
+<div class="choices support" role="radiogroup" aria-labelledby="support">
+  <label><input type="radio" name="support" value="start">安装或授权</label>
+  <label><input type="radio" name="support" value="write">录入或保存</label>
+  <label><input type="radio" name="support" value="edit">修改或搜索</label>
+  <label><input type="radio" name="support" value="copy">导出或恢复</label>
+  <label><input type="radio" name="support" value="done">暂无需要</label>
+  <label><input type="radio" name="support" value="unsure">还没决定</label>
+</div>
+</section>
+</form>
+<footer><b>只交这张表。</b>请勿附上截图、照片、原报告或备份。系统阻止打开应用时，请保持原有保护设置并联系维护者。</footer>
+</main>
+</body>
+</html>
