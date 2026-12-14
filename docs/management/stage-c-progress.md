@@ -1,5 +1,7 @@
 # 阶段 C 权威进度单（已退出 / EXITED）
 
+> 2026-12-14 · [Windows 分片吞吐复核](../evidence/stage-c/c-bench-readiness-20261116.md#2026-12-14-windows-分片吞吐复核)记录首次作业三轮 2→8 均未达标，同一提交复跑通过。原因未定。主矩阵保留成功与失败轮的计时，沿用原门槛。阶段历史裁定不变。
+
 > 2026-12-13 · [C-SCHED 后续接入](../evidence/stage-b/b-plan-003-cross-plan-window-20261213.md)在同库万节点、窗口 1 的驱动整轮对照中通过。该结果限本地，跨主机和更大规模结论保持原范围。
 
 > **状态：`EXITED`（2026-10-29 `W76` 经维护者显式批复正式退出；单机多进程域 [W67](../evidence/stage-c/reviews/w67-stage-c-exit-gates.md) 与跨物理主机扩展域 [W73](../evidence/stage-c/reviews/w73-stage-c-xhost-exit-review.md) 独立终审均裁定 `SATISFIED-WITH-BOUNDARIES` `H6`、`P0 = 0`，`W75`/`W76` 远端全矩阵 CI 13/13 全绿，硬件与规模延续边界已移交 [stage-e-progress.md](./stage-e-progress.md) §E.1.3）。** 历史批准背景（2026-09-22 启动生效）：决策点 0 维护者在退出包与草案呈批后两次回复「继续」——按 W34-D 先例（「继续」= 批准 + 透明记录）批准本计划；决策点 1–5 由控制器按草案默认/最低风险读法代定（否决窗口留至 W36 屏障，见 §C.5.4 裁定行）。本文件由 17 项移交清单（[stage-b-progress §6.5.6](./stage-b-progress.md)）与 [v0.5 §28.3 阶段 C 定义](../design/06-架构设计总纲-v0.5.md) 构造；起草基线 HEAD `ebbeddc`（2026-09-21），控制器评审修订后于 `053f523` 落库，经 `W35–W67` 单机多进程域与 `W68–W75` 跨物理主机 `C-XHOST` 扩展域连续推进，于 `2026-10-29` `W76` 正式收官退出。

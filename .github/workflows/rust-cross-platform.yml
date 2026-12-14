@@ -140,6 +140,8 @@ jobs:
         run: cargo test -p nlos-process --test platform_kill
 
       - name: Test workspace
+        env:
+          NLOS_CBENCH_TRACE: "1"
         run: cargo test --workspace
 
       # Collect independent results after a test failure. A failed step still

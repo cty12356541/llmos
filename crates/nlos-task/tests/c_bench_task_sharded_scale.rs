@@ -1096,6 +1096,19 @@ fn shard_readiness_failure_reaps_waiting_peer() {
     );
 }
 
+// libtest hides successful output. Opt in to direct stderr only after timing.
+// A closed diagnostic stream must not change the scaling verdict.
+macro_rules! shard_measurement {
+    ($($args:tt)*) => {{
+        if env::var("NLOS_CBENCH_TRACE").as_deref() == Ok("1") {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr().lock(), $($args)*);
+        } else {
+            println!($($args)*);
+        }
+    }};
+}
+
 fn run_multi_cell_shard_cluster(attempt: usize, shard_count: usize) -> ClusterRunSummary {
     let temp = BenchTempDir::new(&format!("cluster-{shard_count}cells"));
     let go_file = temp.path().join("cluster.go");
@@ -1150,7 +1163,7 @@ fn run_multi_cell_shard_cluster(attempt: usize, shard_count: usize) -> ClusterRu
             distinct_cells.insert(metrics.cell_id_hex),
             "every shard process must claim a distinct CellAuthority identity"
         );
-        println!(
+        shard_measurement!(
             "[c-bench-task-timing] attempt={attempt} shards={shard_count} shard={shard_idx} \
              preload_and_ready_ns={} ready_to_go_ns={} go_to_work_ns={} local_work_ns={}",
             metrics.preload_and_ready_ns,
@@ -1170,7 +1183,7 @@ fn run_multi_cell_shard_cluster(attempt: usize, shard_count: usize) -> ClusterRu
     // parent's go-to-exit interval. Report both bounds without comparing absolute
     // Instants across processes or counting teardown as measured workload.
     let bound_gap_ns = wall_elapsed_ns.saturating_sub(max_shard_elapsed_ns);
-    println!(
+    shard_measurement!(
         "[c-bench-task-timing] attempt={attempt} shards={shard_count} \
          active_span_lower_ns={max_shard_elapsed_ns} parent_go_to_exit_ns={wall_elapsed_ns} \
          bound_gap_ns={bound_gap_ns}"
@@ -1315,7 +1328,7 @@ fn road_c002_sharded_spawn_message_commit_scales_without_global_lock_or_total_or
         #[allow(clippy::cast_precision_loss)]
         for shard_count in [1_usize, 2, 4, 8] {
             let summary = run_multi_cell_shard_cluster(sweep_attempt + 1, shard_count);
-            println!(
+            shard_measurement!(
                 "[c-bench-task] attempt={} shards={} window_ms={:.2} total_ops={} agg_ops_per_sec={:.1} \
                  spawn_us(n={},p50={},p95={},p99={},max={}) msg_us(p50={},p95={},p99={},max={}) \
                  commit_us(p50={},p95={},p99={},max={}) ctrl_us(p50={},p95={},p99={},max={})",
@@ -1354,7 +1367,7 @@ fn road_c002_sharded_spawn_message_commit_scales_without_global_lock_or_total_or
         let ops_8 = summaries[3].aggregate_ops_per_sec;
         let verdict = scaling_regime_satisfied(&summaries, host_parallelism);
 
-        println!(
+        shard_measurement!(
             "[c-bench-task] attempt={} host_parallelism={} scaling_ratios: 1->2={:.2}x 1->4={:.2}x 1->8={:.2}x 2->4={:.2}x 4->8={:.2}x verdict={verdict:?}",
             sweep_attempt + 1,
             host_parallelism,
@@ -1367,7 +1380,7 @@ fn road_c002_sharded_spawn_message_commit_scales_without_global_lock_or_total_or
 
         last_verdict = verdict;
         if let Ok(regime) = last_verdict {
-            println!(
+            shard_measurement!(
                 "[c-bench-task] scaling gate satisfied: regime={regime} host_parallelism={host_parallelism}"
             );
             break;

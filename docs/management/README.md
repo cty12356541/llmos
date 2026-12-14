@@ -214,6 +214,7 @@ P0 风险阻止 Stage 退出；P1 必须有 owner、缓解措施和明确复查�
 
 ## 11.5 阶段 C 管理入口（分布式现代系统，已 EXITED（2026-10-29 W76 维护者显式批复退出））
 
+- 2026-12-14 · [Windows 分片吞吐复核](../evidence/stage-c/c-bench-readiness-20261116.md#2026-12-14-windows-分片吞吐复核)保留首次三轮失败和同提交复跑通过的记录，附计时界限与复验命令。
 - 阶段 C 权威进度单与编排：[stage-c-progress.md](./stage-c-progress.md)（2026-09-22 决策点 0 批准生效；经 `W35–W67` 完成单机多进程域 C-core 九包与 `ROAD-C-001`/`ROAD-C-002` H6 评审 [W67](../evidence/stage-c/reviews/w67-stage-c-exit-gates.md)，并经 `W68–W73` 完成跨物理主机 `C-XHOST` 五包与联合退出终审 [W73](../evidence/stage-c/reviews/w73-stage-c-xhost-exit-review.md) [`SATISFIED-WITH-BOUNDARIES`, `H6`, `P0=0`] 及 `W75`/`W76` 远端全矩阵 CI 13/13 全绿、`B-SCALE-RELEASE-001` `e77c094` 三平台 `--release` 规模数字回填；**当前状态：已 `EXITED`（2026-10-29 `W76` 维护者显式批复退出）**，延续硬件与生态边界已移交 [stage-e-progress.md](./stage-e-progress.md) §E.1.3）
 - 阶段 B 已 EXITED：[stage-b-progress.md](./stage-b-progress.md)（§6.5.6 十七项移交清单为 C 册输入）
 - 单机双进程 Cell×2 拓扑：[ADR-0018](./adrs/0018-single-host-multiprocess-dual-cell-topology.md)（`ACCEPTED`，否决窗口至 W36 屏障；`ACCEPTED` ≠ `VERIFIED`）
