@@ -504,7 +504,7 @@ dependencies = [
  "curve25519-dalek",
  "ed25519",
  "rand_core",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "signature",
  "subtle",
 ]
@@ -1035,7 +1035,7 @@ dependencies = [
  "nlos-task",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1050,7 +1050,7 @@ dependencies = [
  "nlos-store-fault",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
  "windows-sys 0.61.2",
 ]
@@ -1074,7 +1074,7 @@ dependencies = [
  "nlos-store-fault",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1082,7 +1082,7 @@ name = "nlos-cell"
 version = "0.1.0"
 dependencies = [
  "nlos-types",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1102,7 +1102,7 @@ dependencies = [
  "nlos-task",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1112,7 +1112,7 @@ dependencies = [
  "nlos-store-fault",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1153,7 +1153,7 @@ dependencies = [
  "nlos-service-directory",
  "nlos-types",
  "prost",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1169,7 +1169,7 @@ dependencies = [
  "nlos-types",
  "rusqlite",
  "rustls",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
  "tokio-rustls",
 ]
@@ -1189,7 +1189,7 @@ dependencies = [
  "nlos-schema",
  "nlos-store",
  "nlos-types",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -1207,7 +1207,7 @@ dependencies = [
  "nlos-schema",
  "nlos-store",
  "nlos-types",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -1220,7 +1220,7 @@ dependencies = [
  "nlos-store-fault",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1236,7 +1236,7 @@ dependencies = [
  "nlos-store",
  "nlos-types",
  "prost",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
  "windows-sys 0.61.2",
 ]
@@ -1254,7 +1254,7 @@ dependencies = [
  "nlos-net",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -1269,7 +1269,7 @@ dependencies = [
  "nlos-schema",
  "nlos-service-directory",
  "nlos-types",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1282,7 +1282,7 @@ dependencies = [
  "nlos-identity",
  "nlos-types",
  "rustls",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
  "tokio-rustls",
 ]
@@ -1296,7 +1296,7 @@ dependencies = [
  "nlos-types",
  "nlos-wait",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1328,7 +1328,7 @@ dependencies = [
  "nlos-operation",
  "nlos-slice-k",
  "nlos-types",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1342,7 +1342,7 @@ dependencies = [
  "nlos-task",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1352,7 +1352,7 @@ dependencies = [
  "nix",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1365,7 +1365,7 @@ dependencies = [
  "nlos-store-fault",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1375,7 +1375,7 @@ dependencies = [
  "nlos-store-fault",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1411,7 +1411,7 @@ dependencies = [
  "nlos-types",
  "nlos-wait",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -1452,7 +1452,7 @@ dependencies = [
  "nlos-store-fault",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -1498,7 +1498,7 @@ dependencies = [
  "nlos-types",
  "nlos-wait",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -1511,7 +1511,7 @@ dependencies = [
  "nlos-store-fault",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1535,7 +1535,7 @@ dependencies = [
  "nlos-store-fault",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1570,7 +1570,7 @@ dependencies = [
  "nlos-wait",
  "nlos-wait-control",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -1610,7 +1610,7 @@ dependencies = [
  "nlos-store-fault",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1621,7 +1621,7 @@ dependencies = [
  "nlos-store-fault",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1647,7 +1647,7 @@ dependencies = [
  "nlos-slice-k",
  "nlos-system-control",
  "nlos-types",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -1659,7 +1659,7 @@ dependencies = [
  "nlos-store-fault",
  "nlos-types",
  "rusqlite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1675,7 +1675,7 @@ dependencies = [
  "nlos-types",
  "nlos-wait",
  "prost",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -1688,7 +1688,7 @@ dependencies = [
  "nlos-capability",
  "nlos-schema",
  "nlos-types",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "wasmtime",
 ]
 
@@ -2213,9 +2213,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.1"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
